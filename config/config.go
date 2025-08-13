@@ -1,6 +1,8 @@
 package config
 
 import (
+	"time_exporter/pkg/utils"
+
 	"github.com/alecthomas/kingpin"
 	"github.com/sirupsen/logrus"
 )
@@ -23,16 +25,13 @@ func init() {
 		"Ignore server certificate if using https, Default: false.").
 		Bool()
 
-	// 暂时注释掉utils验证，后续会添加
-	/*
-		if *ScrapeUrl != "" {
-			if err := utils.ValidateURI(*ScrapeUrl); err != nil {
-				logrus.Warnf("Invalid scrape uri: %s", err)
-				logrus.Warnf("Use default scrape uri: %s", DefaultSettings.ScrapeUri)
-				*ScrapeUrl = DefaultSettings.ScrapeUri
-			}
+	if *ScrapeUrl != "" {
+		if err := utils.ValidateURI(*ScrapeUrl); err != nil {
+			logrus.Warnf("Invalid scrape uri: %s", err)
+			logrus.Warnf("Use default scrape uri: %s", DefaultSettings.ScrapeUri)
+			*ScrapeUrl = DefaultSettings.ScrapeUri
 		}
-	*/
+	}
 
 	if *Insecure {
 		logrus.Warn("Insecure mode enabled, this is not recommended for production use.")
