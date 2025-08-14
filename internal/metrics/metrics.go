@@ -4,29 +4,30 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-const namespace = "time"
+var (
+	Name    = "time_exporter"
+	Version = "1.0.0"
+)
 
-// MetricDesc 指标描述结构
-type MetricDesc struct {
-	Desc      *prometheus.Desc
-	Type      prometheus.ValueType
-	Value     float64
-	LabelKeys []string
+type baseMetrics struct {
+	desc *prometheus.Desc
 }
 
-// 基础指标定义
-var (
-	// 收集器相关指标
-	scrapeDuration = prometheus.NewDesc(
-		prometheus.BuildFQName(namespace, "scrape", "collector_duration_seconds"),
-		"Duration of the scrape",
-		[]string{"collector"},
-		nil,
-	)
-	scrapeSuccess = prometheus.NewDesc(
-		prometheus.BuildFQName(namespace, "scrape", "collector_success"),
-		"Success of the scrape",
-		[]string{"collector"},
-		nil,
-	)
-)
+func NewMetrics(fqname, help string, labels []string) *baseMetrics {
+	return &baseMetrics{
+		desc: prometheus.NewDesc(
+			fqname,
+			help,
+			labels,
+			nil,
+		),
+	}
+}
+
+func (c *baseMetrics) Desc() *prometheus.Desc {
+	return c.desc
+}
+
+func (c *baseMetrics) collect(ch chan<- prometheus.Metric, value float64, labels []string) {
+	ch <- prometheus.MustNewConstMetric(c.desc, prometheus.GaugeValue, value, labels...)
+}
