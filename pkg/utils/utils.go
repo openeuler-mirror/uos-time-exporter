@@ -3,6 +3,7 @@ package utils
 import (
 	"fmt"
 	"net/url"
+	"os"
 	"strings"
 )
 
@@ -59,4 +60,10 @@ func Contains(slice []string, item string) bool {
 // StringPtr 返回字符串指针
 func StringPtr(s string) *string {
 	return &s
+}
+
+// FileExists 检查文件是否存在
+func FileExists(filename string) bool {
+	_, err := os.Stat(filename)
+	return !os.IsNotExist(err)
 }
