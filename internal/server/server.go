@@ -1,0 +1,144 @@
+package server
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"sync"
+	"time"
+
+	"time_exporter/config"
+	"time_exporter/internal/exporter"
+	_ "time_exporter/internal/metrics"
+
+	"github.com/alecthomas/kingpin"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"github.com/sirupsen/logrus"
+)
+
+var defaultSeverVersion = "1.0.0"
+
+type Server struct {
+	Name           string
+	Version        string
+	CommonConfig   exporter.Config
+	promReg        *prometheus.Registry
+	ExitSignal     chan struct{}
+	Error          error
+	callback       sync.Once
+	ExporterConfig config.Settings
+	server         *http.Server
+}
+
+func NewServer(name, version string) *Server {
+	if version == "" {
+		version = defaultSeverVersion
+	}
+	s := &Server{
+		Name:         name,
+		Version:      version,
+		CommonConfig: exporter.DefaultConfig,
+		promReg:      prometheus.NewRegistry(),
+		ExitSignal:   make(chan struct{}),
+	}
+	return s
+}
+
+func (s *Server) SetUp() error {
+	defer func() {
+		if s.Error != nil {
+			logrus.Errorf("SetUp error: %v", s.Error)
+		}
+	}()
+	err := s.parse()
+	if err != nil {
+		logrus.Errorf("Parsing command line arguments failed: %v", err)
+		return err
+	}
+	err = s.loadConfig()
+	if err != nil {
+		logrus.Errorf("Loading config file failed: %v", err)
+		return err
+	}
+
+	err = s.setupHttpServer()
+	if err != nil {
+		logrus.Errorf("SetUp error: %v", err)
+		return err
+	}
+	err = exporter.Unpack(&s.ExporterConfig)
+	if err != nil {
+		logrus.Error("Failed to unpack config: ", err)
+		logrus.Info("Use default config")
+	}
+	if config.ScrapeUrl != nil {
+		logrus.Info("Using command-line parameters to override configuration parameters")
+		s.ExporterConfig.ScrapeUri = *config.ScrapeUrl
+	}
+	return nil
+}
+
+func (s *Server) parse() error {
+	kingpin.Parse()
+	return nil
+}
+
+func (s *Server) loadConfig() error {
+	// 暂时使用默认配置，后续版本会完善配置加载
+	return nil
+}
+
+func (s *Server) setupHttpServer() error {
+	exporter.RegisterPrometheus(s.promReg)
+
+	mux := http.NewServeMux()
+	mux.Handle(s.CommonConfig.MetricsPath, promhttp.HandlerFor(s.promReg, promhttp.HandlerOpts{}))
+	mux.HandleFunc("/", s.indexHandler)
+
+	addr := fmt.Sprintf("%s:%d", s.CommonConfig.Address, s.CommonConfig.Port)
+	s.server = &http.Server{
+		Addr:    addr,
+		Handler: mux,
+	}
+
+	logrus.Infof("HTTP server setup on %s", addr)
+	return nil
+}
+
+func (s *Server) indexHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html")
+	fmt.Fprintf(w, `<html>
+<head><title>%s</title></head>
+<body>
+<h1>%s</h1>
+<p>Version: %s</p>
+<p><a href="%s">Metrics</a></p>
+</body>
+</html>`, s.Name, s.Name, s.Version, s.CommonConfig.MetricsPath)
+}
+
+func (s *Server) Run() error {
+	logrus.Infof("Starting HTTP server on %s", s.server.Addr)
+	return s.server.ListenAndServe()
+}
+
+func (s *Server) Stop() {
+	logrus.Info("Stopping HTTP server...")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	if err := s.server.Shutdown(ctx); err != nil {
+		logrus.Errorf("Server shutdown failed: %v", err)
+	}
+}
+
+func (s *Server) Exit() {
+	s.callback.Do(func() {
+		close(s.ExitSignal)
+	})
+}
+
+func (s *Server) PrintVersion() {
+	logrus.Infof("%s version %s", s.Name, s.Version)
+}
