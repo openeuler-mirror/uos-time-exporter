@@ -38,9 +38,17 @@ type Collector interface {
 }
 
 func init() {
+	// 获取默认配置
+	cfg := DefaultTimeConfig()
+
 	// 注册基础时间收集器
 	registerCollector("time", true, func() (Collector, error) {
 		return NewTimeCollector(), nil
+	})
+
+	// 注册NTP收集器
+	registerCollector("ntp", true, func() (Collector, error) {
+		return NewNTPCollector(&cfg.NTPConfig), nil
 	})
 
 	// 注册到exporter
