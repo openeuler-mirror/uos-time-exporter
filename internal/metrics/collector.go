@@ -54,6 +54,11 @@ func init() {
 		return NewNTPCollector(&cfg.NTPConfig), nil
 	})
 
+	// 注册TimeX收集器
+	registerCollector("timex", true, func() (Collector, error) {
+		return NewTimeXCollector(), nil
+	})
+
 	// 注册到exporter
 	exporter.Register(func() prometheus.Collector {
 		nc, _ := NewNodeCollector()
