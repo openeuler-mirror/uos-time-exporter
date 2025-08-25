@@ -58,6 +58,11 @@ func init() {
 	registerCollector("timex", true, func() (Collector, error) {
 		return NewTimeXCollector(), nil
 	})
+	
+	// 注册Chrony收集器
+	registerCollector("chrony", true, func() (Collector, error) {
+		return NewChronyCollector(&cfg.ChronyConfig), nil
+	})
 
 	// 注册到exporter
 	exporter.Register(func() prometheus.Collector {
