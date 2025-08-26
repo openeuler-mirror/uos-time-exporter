@@ -125,6 +125,52 @@ func NewChronyCollector(cfg *ChronyConfig) *ChronyCollector {
 				),
 				Type: prometheus.GaugeValue,
 			},
+			// sources metrics
+			"sourcesStratum": {
+				Desc: prometheus.NewDesc(
+					prometheus.BuildFQName(namespace, chronysubsystem, "sources_stratum"),
+					"Chrony source stratum",
+					[]string{"source_address", "mode", "state"},
+					nil,
+				),
+				Type: prometheus.GaugeValue,
+			},
+			"sourcesPoll": {
+				Desc: prometheus.NewDesc(
+					prometheus.BuildFQName(namespace, chronysubsystem, "sources_poll"),
+					"Chrony source poll interval",
+					[]string{"source_address", "mode", "state"},
+					nil,
+				),
+				Type: prometheus.GaugeValue,
+			},
+			"sourcesReach": {
+				Desc: prometheus.NewDesc(
+					prometheus.BuildFQName(namespace, chronysubsystem, "sources_reach"),
+					"Chrony source reach register",
+					[]string{"source_address", "mode", "state"},
+					nil,
+				),
+				Type: prometheus.GaugeValue,
+			},
+			"sourcesLastRx": {
+				Desc: prometheus.NewDesc(
+					prometheus.BuildFQName(namespace, chronysubsystem, "sources_last_rx"),
+					"Chrony source last receive",
+					[]string{"source_address", "mode", "state"},
+					nil,
+				),
+				Type: prometheus.GaugeValue,
+			},
+			"sourcesLastSample": {
+				Desc: prometheus.NewDesc(
+					prometheus.BuildFQName(namespace, chronysubsystem, "sources_last_sample"),
+					"Chrony source last sample offset",
+					[]string{"source_address", "mode", "state"},
+					nil,
+				),
+				Type: prometheus.GaugeValue,
+			},
 		},
 	}
 }
@@ -138,6 +184,9 @@ func (c *ChronyCollector) Update(ch chan<- prometheus.Metric) error {
 	// 发送tracking指标
 	c.sendTrackingMetrics(metrics.Tracking, ch)
 
+	// 发送sources指标
+	c.sendSourcesMetrics(metrics.Sources, ch)
+
 	return nil
 }
 
@@ -150,11 +199,17 @@ func (c *ChronyCollector) collectChronyMetrics() (*ChronyMetrics, error) {
 		return nil, err
 	}
 
+	// 收集sources数据
+	if err := c.collectSources(metrics); err != nil {
+		logrus.Warnf("Failed to collect chrony sources: %v", err)
+	}
+
 	return metrics, nil
 }
 
 type ChronyMetrics struct {
 	Tracking TrackingMetrics
+	Sources  []SourceMetrics
 }
 
 type TrackingMetrics struct {
@@ -169,6 +224,17 @@ type TrackingMetrics struct {
 	RefTime     string
 	Offset      float64
 	Frequency   float64
+}
+
+type SourceMetrics struct {
+	SourceAddress string
+	Mode          string
+	State         string
+	Stratum       int
+	Poll          int
+	Reach         int
+	LastRx        int
+	LastSample    float64
 }
 
 func (c *ChronyCollector) isChronyAvailable() bool {
@@ -293,5 +359,83 @@ func parseLeapStatus(s string) uint8 {
 	default:
 		logrus.Warnf("Unknown leap status: %s", s)
 		return 3
+	}
+}
+
+func (c *ChronyCollector) collectSources(metrics *ChronyMetrics) error {
+	output, err := c.execChronyc("sources")
+	if err != nil {
+		return err
+	}
+
+	lines := strings.Split(output, "\n")
+	metrics.Sources = make([]SourceMetrics, 0)
+
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+
+		fields := strings.Split(line, ",")
+		if len(fields) < 8 {
+			continue
+		}
+
+		source := SourceMetrics{
+			SourceAddress: fields[0],
+			Mode:          fields[1],
+			State:         fields[2],
+			Stratum:       parseInt(fields[3]),
+			Poll:          parseInt(fields[4]),
+			Reach:         parseInt(fields[5]),
+			LastRx:        parseInt(fields[6]),
+			LastSample:    parseFloat(fields[7]),
+		}
+
+		metrics.Sources = append(metrics.Sources, source)
+	}
+
+	return nil
+}
+
+func (c *ChronyCollector) sendSourcesMetrics(sources []SourceMetrics, ch chan<- prometheus.Metric) {
+	for _, source := range sources {
+		labels := []string{source.SourceAddress, source.Mode, source.State}
+
+		ch <- prometheus.MustNewConstMetric(
+			c.metrics["sourcesStratum"].Desc,
+			prometheus.GaugeValue,
+			float64(source.Stratum),
+			labels...,
+		)
+
+		ch <- prometheus.MustNewConstMetric(
+			c.metrics["sourcesPoll"].Desc,
+			prometheus.GaugeValue,
+			float64(source.Poll),
+			labels...,
+		)
+
+		ch <- prometheus.MustNewConstMetric(
+			c.metrics["sourcesReach"].Desc,
+			prometheus.GaugeValue,
+			float64(source.Reach),
+			labels...,
+		)
+
+		ch <- prometheus.MustNewConstMetric(
+			c.metrics["sourcesLastRx"].Desc,
+			prometheus.GaugeValue,
+			float64(source.LastRx),
+			labels...,
+		)
+
+		ch <- prometheus.MustNewConstMetric(
+			c.metrics["sourcesLastSample"].Desc,
+			prometheus.GaugeValue,
+			source.LastSample,
+			labels...,
+		)
 	}
 }
