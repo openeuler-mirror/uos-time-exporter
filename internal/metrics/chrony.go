@@ -171,6 +171,70 @@ func NewChronyCollector(cfg *ChronyConfig) *ChronyCollector {
 				),
 				Type: prometheus.GaugeValue,
 			},
+			// sourcestats metrics
+			"sourcestatsNpSamples": {
+				Desc: prometheus.NewDesc(
+					prometheus.BuildFQName(namespace, chronysubsystem, "sourcestats_np_samples"),
+					"Chrony source stats number of samples",
+					[]string{"source_address"},
+					nil,
+				),
+				Type: prometheus.GaugeValue,
+			},
+			"sourcestatsNpRuns": {
+				Desc: prometheus.NewDesc(
+					prometheus.BuildFQName(namespace, chronysubsystem, "sourcestats_np_runs"),
+					"Chrony source stats number of runs",
+					[]string{"source_address"},
+					nil,
+				),
+				Type: prometheus.GaugeValue,
+			},
+			"sourcestatsSpanSeconds": {
+				Desc: prometheus.NewDesc(
+					prometheus.BuildFQName(namespace, chronysubsystem, "sourcestats_span_seconds"),
+					"Chrony source stats span seconds",
+					[]string{"source_address"},
+					nil,
+				),
+				Type: prometheus.GaugeValue,
+			},
+			"sourcestatsFrequency": {
+				Desc: prometheus.NewDesc(
+					prometheus.BuildFQName(namespace, chronysubsystem, "sourcestats_frequency"),
+					"Chrony source stats frequency",
+					[]string{"source_address"},
+					nil,
+				),
+				Type: prometheus.GaugeValue,
+			},
+			"sourcestatsFreqSkew": {
+				Desc: prometheus.NewDesc(
+					prometheus.BuildFQName(namespace, chronysubsystem, "sourcestats_freq_skew"),
+					"Chrony source stats frequency skew",
+					[]string{"source_address"},
+					nil,
+				),
+				Type: prometheus.GaugeValue,
+			},
+			"sourcestatsOffset": {
+				Desc: prometheus.NewDesc(
+					prometheus.BuildFQName(namespace, chronysubsystem, "sourcestats_offset"),
+					"Chrony source stats offset",
+					[]string{"source_address"},
+					nil,
+				),
+				Type: prometheus.GaugeValue,
+			},
+			"sourcestatsStdDev": {
+				Desc: prometheus.NewDesc(
+					prometheus.BuildFQName(namespace, chronysubsystem, "sourcestats_std_dev"),
+					"Chrony source stats standard deviation",
+					[]string{"source_address"},
+					nil,
+				),
+				Type: prometheus.GaugeValue,
+			},
 		},
 	}
 }
@@ -186,6 +250,9 @@ func (c *ChronyCollector) Update(ch chan<- prometheus.Metric) error {
 
 	// 发送sources指标
 	c.sendSourcesMetrics(metrics.Sources, ch)
+
+	// 发送sourcestats指标
+	c.sendSourceStatsMetrics(metrics.SourceStats, ch)
 
 	return nil
 }
@@ -204,12 +271,18 @@ func (c *ChronyCollector) collectChronyMetrics() (*ChronyMetrics, error) {
 		logrus.Warnf("Failed to collect chrony sources: %v", err)
 	}
 
+	// 收集sourcestats数据
+	if err := c.collectSourceStats(metrics); err != nil {
+		logrus.Warnf("Failed to collect chrony sourcestats: %v", err)
+	}
+
 	return metrics, nil
 }
 
 type ChronyMetrics struct {
-	Tracking TrackingMetrics
-	Sources  []SourceMetrics
+	Tracking    TrackingMetrics
+	Sources     []SourceMetrics
+	SourceStats []SourceStatsMetrics
 }
 
 type TrackingMetrics struct {
@@ -235,6 +308,17 @@ type SourceMetrics struct {
 	Reach         int
 	LastRx        int
 	LastSample    float64
+}
+
+type SourceStatsMetrics struct {
+	SourceAddress string
+	NpSamples     int
+	NpRuns        int
+	SpanSeconds   int
+	Frequency     float64
+	FreqSkew      float64
+	Offset        float64
+	StdDev        float64
 }
 
 func (c *ChronyCollector) isChronyAvailable() bool {
@@ -435,6 +519,98 @@ func (c *ChronyCollector) sendSourcesMetrics(sources []SourceMetrics, ch chan<- 
 			c.metrics["sourcesLastSample"].Desc,
 			prometheus.GaugeValue,
 			source.LastSample,
+			labels...,
+		)
+	}
+}
+
+func (c *ChronyCollector) collectSourceStats(metrics *ChronyMetrics) error {
+	output, err := c.execChronyc("sourcestats")
+	if err != nil {
+		return err
+	}
+
+	lines := strings.Split(output, "\n")
+	metrics.SourceStats = make([]SourceStatsMetrics, 0)
+
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+
+		fields := strings.Split(line, ",")
+		if len(fields) < 8 {
+			continue
+		}
+
+		sourceStat := SourceStatsMetrics{
+			SourceAddress: fields[0],
+			NpSamples:     parseInt(fields[1]),
+			NpRuns:        parseInt(fields[2]),
+			SpanSeconds:   parseInt(fields[3]),
+			Frequency:     parseFloat(fields[4]),
+			FreqSkew:      parseFloat(fields[5]),
+			Offset:        parseFloat(fields[6]),
+			StdDev:        parseFloat(fields[7]),
+		}
+
+		metrics.SourceStats = append(metrics.SourceStats, sourceStat)
+	}
+
+	return nil
+}
+
+func (c *ChronyCollector) sendSourceStatsMetrics(sourceStats []SourceStatsMetrics, ch chan<- prometheus.Metric) {
+	for _, stat := range sourceStats {
+		labels := []string{stat.SourceAddress}
+
+		ch <- prometheus.MustNewConstMetric(
+			c.metrics["sourcestatsNpSamples"].Desc,
+			prometheus.GaugeValue,
+			float64(stat.NpSamples),
+			labels...,
+		)
+
+		ch <- prometheus.MustNewConstMetric(
+			c.metrics["sourcestatsNpRuns"].Desc,
+			prometheus.GaugeValue,
+			float64(stat.NpRuns),
+			labels...,
+		)
+
+		ch <- prometheus.MustNewConstMetric(
+			c.metrics["sourcestatsSpanSeconds"].Desc,
+			prometheus.GaugeValue,
+			float64(stat.SpanSeconds),
+			labels...,
+		)
+
+		ch <- prometheus.MustNewConstMetric(
+			c.metrics["sourcestatsFrequency"].Desc,
+			prometheus.GaugeValue,
+			stat.Frequency,
+			labels...,
+		)
+
+		ch <- prometheus.MustNewConstMetric(
+			c.metrics["sourcestatsFreqSkew"].Desc,
+			prometheus.GaugeValue,
+			stat.FreqSkew,
+			labels...,
+		)
+
+		ch <- prometheus.MustNewConstMetric(
+			c.metrics["sourcestatsOffset"].Desc,
+			prometheus.GaugeValue,
+			stat.Offset,
+			labels...,
+		)
+
+		ch <- prometheus.MustNewConstMetric(
+			c.metrics["sourcestatsStdDev"].Desc,
+			prometheus.GaugeValue,
+			stat.StdDev,
 			labels...,
 		)
 	}
