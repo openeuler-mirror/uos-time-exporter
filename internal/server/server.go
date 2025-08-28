@@ -13,6 +13,7 @@ import (
 	"time_exporter/config"
 	"time_exporter/internal/exporter"
 	_ "time_exporter/internal/metrics"
+	"time_exporter/pkg/ratelimit"
 
 	"github.com/alecthomas/kingpin"
 	"github.com/prometheus/client_golang/prometheus"
@@ -32,6 +33,7 @@ type Server struct {
 	callback       sync.Once
 	ExporterConfig config.Settings
 	server         *http.Server
+	rateLimiter    *ratelimit.RateLimiter
 }
 
 func NewServer(name, version string) *Server {
@@ -44,6 +46,7 @@ func NewServer(name, version string) *Server {
 		CommonConfig: exporter.DefaultConfig,
 		promReg:      prometheus.NewRegistry(),
 		ExitSignal:   make(chan struct{}),
+		rateLimiter:  ratelimit.NewRateLimiter(100, time.Second), // 默认每秒100个请求
 	}
 	return s
 }
@@ -99,13 +102,16 @@ func (s *Server) setupHttpServer() error {
 	mux.Handle(s.CommonConfig.MetricsPath, promhttp.HandlerFor(s.promReg, promhttp.HandlerOpts{}))
 	mux.HandleFunc("/", s.indexHandler)
 
+	// 应用速率限制中间件
+	rateLimitedMux := s.rateLimiter.Middleware(mux)
+
 	addr := fmt.Sprintf("%s:%d", s.CommonConfig.Address, s.CommonConfig.Port)
 	s.server = &http.Server{
 		Addr:    addr,
-		Handler: mux,
+		Handler: rateLimitedMux,
 	}
 
-	logrus.Infof("HTTP server setup on %s", addr)
+	logrus.Infof("HTTP server setup on %s with rate limiting", addr)
 	return nil
 }
 
@@ -144,4 +150,10 @@ func (s *Server) Exit() {
 
 func (s *Server) PrintVersion() {
 	logrus.Infof("%s version %s", s.Name, s.Version)
+}
+
+// SetRateLimit 设置速率限制
+func (s *Server) SetRateLimit(requests int, window time.Duration) {
+	s.rateLimiter = ratelimit.NewRateLimiter(requests, window)
+	logrus.Infof("Rate limit set to %d requests per %v", requests, window)
 }
