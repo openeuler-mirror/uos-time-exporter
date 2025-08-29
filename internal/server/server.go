@@ -101,6 +101,8 @@ func (s *Server) setupHttpServer() error {
 	mux := http.NewServeMux()
 	mux.Handle(s.CommonConfig.MetricsPath, promhttp.HandlerFor(s.promReg, promhttp.HandlerOpts{}))
 	mux.HandleFunc("/", s.indexHandler)
+	mux.HandleFunc("/health", s.healthHandler)
+	mux.HandleFunc("/ready", s.readinessHandler)
 
 	// 应用速率限制中间件
 	rateLimitedMux := s.rateLimiter.Middleware(mux)
@@ -123,8 +125,46 @@ func (s *Server) indexHandler(w http.ResponseWriter, r *http.Request) {
 <h1>%s</h1>
 <p>Version: %s</p>
 <p><a href="%s">Metrics</a></p>
+<p><a href="/health">Health Check</a></p>
+<p><a href="/ready">Readiness Check</a></p>
 </body>
 </html>`, s.Name, s.Name, s.Version, s.CommonConfig.MetricsPath)
+}
+
+// healthHandler 健康检查端点
+func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	
+	status := s.GetHealthStatus()
+	
+	// 根据服务状态设置HTTP状态码
+	if status["service"] == "healthy" {
+		w.WriteHeader(http.StatusOK)
+	} else {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
+	
+	// 输出JSON格式的健康状态
+	fmt.Fprintf(w, `{"status":"%s","timestamp":"%s","version":"%s","details":{"http_server":"%s","prometheus":"%s"}}`,
+		status["service"], status["timestamp"], status["version"], 
+		status["http_server"], status["prometheus"])
+}
+
+// readinessHandler 就绪检查端点
+func (s *Server) readinessHandler(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	
+	// 检查服务是否已准备好接收流量
+	if s.server == nil {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		fmt.Fprintf(w, `{"status":"not ready","reason":"server not initialized","timestamp":"%s"}`, 
+			time.Now().Format(time.RFC3339))
+		return
+	}
+	
+	w.WriteHeader(http.StatusOK)
+	fmt.Fprintf(w, `{"status":"ready","timestamp":"%s","version":"%s"}`, 
+		time.Now().Format(time.RFC3339), s.Version)
 }
 
 func (s *Server) Run() error {
@@ -156,4 +196,32 @@ func (s *Server) PrintVersion() {
 func (s *Server) SetRateLimit(requests int, window time.Duration) {
 	s.rateLimiter = ratelimit.NewRateLimiter(requests, window)
 	logrus.Infof("Rate limit set to %d requests per %v", requests, window)
+}
+
+// GetHealthStatus 获取服务健康状态
+func (s *Server) GetHealthStatus() map[string]interface{} {
+	status := map[string]interface{}{
+		"service":   "healthy",
+		"timestamp": time.Now().Format(time.RFC3339),
+		"version":   s.Version,
+		"uptime":    time.Since(time.Now()).String(), // 简化版，实际应该记录启动时间
+	}
+	
+	// 检查HTTP服务器状态
+	if s.server != nil {
+		status["http_server"] = "running"
+	} else {
+		status["http_server"] = "not_initialized"
+		status["service"] = "degraded"
+	}
+	
+	// 检查Prometheus注册器状态
+	if s.promReg != nil {
+		status["prometheus"] = "registered"
+	} else {
+		status["prometheus"] = "not_registered"
+		status["service"] = "degraded"
+	}
+	
+	return status
 }
