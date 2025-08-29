@@ -18,6 +18,9 @@ var (
 		Address:     "127.0.0.1",
 		Port:        8080,
 		MetricsPath: "/metrics",
+		Log: LogConfig{
+			Level: "info",
+		},
 	}
 )
 
@@ -30,9 +33,14 @@ func init() {
 }
 
 type Config struct {
-	Address     string `yaml:"address"`
-	Port        int    `yaml:"port"`
-	MetricsPath string `yaml:"metricsPath"`
+	Address     string    `yaml:"address"`
+	Port        int       `yaml:"port"`
+	MetricsPath string    `yaml:"metricsPath"`
+	Log         LogConfig `yaml:"log"`
+}
+
+type LogConfig struct {
+	Level string `yaml:"level"`
 }
 
 func Unpack(config interface{}) error {
