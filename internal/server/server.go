@@ -7,12 +7,14 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
 	"time_exporter/config"
 	"time_exporter/internal/exporter"
 	_ "time_exporter/internal/metrics"
+	"time_exporter/pkg/logger"
 	"time_exporter/pkg/ratelimit"
 
 	"github.com/alecthomas/kingpin"
@@ -91,7 +93,34 @@ func (s *Server) parse() error {
 }
 
 func (s *Server) loadConfig() error {
-	// 暂时使用默认配置，后续版本会完善配置加载
+	// 加载基础配置
+	err := exporter.Unpack(&s.CommonConfig)
+	if err != nil {
+		logrus.Errorf("Failed to load config from file: %v", err)
+		logrus.Info("Using default configuration")
+		s.CommonConfig = exporter.DefaultConfig
+	} else {
+		logrus.Infof("Configuration loaded from: %s", *exporter.Configfile)
+	}
+	
+	// 应用日志级别配置
+	if s.CommonConfig.Log.Level != "" {
+		logrus.Infof("Setting log level to: %s", s.CommonConfig.Log.Level)
+		err := s.setLogLevel(s.CommonConfig.Log.Level)
+		if err != nil {
+			logrus.Warnf("Invalid log level '%s', using default", s.CommonConfig.Log.Level)
+		}
+	}
+	
+	// 验证配置
+	err = s.validateConfig()
+	if err != nil {
+		return fmt.Errorf("config validation failed: %v", err)
+	}
+	
+	logrus.Debugf("Server config: Address=%s, Port=%d, MetricsPath=%s", 
+		s.CommonConfig.Address, s.CommonConfig.Port, s.CommonConfig.MetricsPath)
+	
 	return nil
 }
 
@@ -134,36 +163,36 @@ func (s *Server) indexHandler(w http.ResponseWriter, r *http.Request) {
 // healthHandler 健康检查端点
 func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	
+
 	status := s.GetHealthStatus()
-	
+
 	// 根据服务状态设置HTTP状态码
 	if status["service"] == "healthy" {
 		w.WriteHeader(http.StatusOK)
 	} else {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}
-	
+
 	// 输出JSON格式的健康状态
 	fmt.Fprintf(w, `{"status":"%s","timestamp":"%s","version":"%s","details":{"http_server":"%s","prometheus":"%s"}}`,
-		status["service"], status["timestamp"], status["version"], 
+		status["service"], status["timestamp"], status["version"],
 		status["http_server"], status["prometheus"])
 }
 
 // readinessHandler 就绪检查端点
 func (s *Server) readinessHandler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	
+
 	// 检查服务是否已准备好接收流量
 	if s.server == nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
-		fmt.Fprintf(w, `{"status":"not ready","reason":"server not initialized","timestamp":"%s"}`, 
+		fmt.Fprintf(w, `{"status":"not ready","reason":"server not initialized","timestamp":"%s"}`,
 			time.Now().Format(time.RFC3339))
 		return
 	}
-	
+
 	w.WriteHeader(http.StatusOK)
-	fmt.Fprintf(w, `{"status":"ready","timestamp":"%s","version":"%s"}`, 
+	fmt.Fprintf(w, `{"status":"ready","timestamp":"%s","version":"%s"}`,
 		time.Now().Format(time.RFC3339), s.Version)
 }
 
@@ -206,7 +235,7 @@ func (s *Server) GetHealthStatus() map[string]interface{} {
 		"version":   s.Version,
 		"uptime":    time.Since(time.Now()).String(), // 简化版，实际应该记录启动时间
 	}
-	
+
 	// 检查HTTP服务器状态
 	if s.server != nil {
 		status["http_server"] = "running"
@@ -214,7 +243,7 @@ func (s *Server) GetHealthStatus() map[string]interface{} {
 		status["http_server"] = "not_initialized"
 		status["service"] = "degraded"
 	}
-	
+
 	// 检查Prometheus注册器状态
 	if s.promReg != nil {
 		status["prometheus"] = "registered"
@@ -222,6 +251,35 @@ func (s *Server) GetHealthStatus() map[string]interface{} {
 		status["prometheus"] = "not_registered"
 		status["service"] = "degraded"
 	}
-	
+
 	return status
+}
+
+// setLogLevel 设置日志级别
+func (s *Server) setLogLevel(level string) error {
+	logger.SetLogLevel(level)
+	return nil
+}
+
+// validateConfig 验证配置的有效性
+func (s *Server) validateConfig() error {
+	if s.CommonConfig.Port <= 0 || s.CommonConfig.Port > 65535 {
+		return fmt.Errorf("invalid port number: %d", s.CommonConfig.Port)
+	}
+	
+	if s.CommonConfig.Address == "" {
+		return fmt.Errorf("address cannot be empty")
+	}
+	
+	if s.CommonConfig.MetricsPath == "" {
+		s.CommonConfig.MetricsPath = "/metrics"
+		logrus.Warn("MetricsPath is empty, using default: /metrics")
+	}
+	
+	if !strings.HasPrefix(s.CommonConfig.MetricsPath, "/") {
+		s.CommonConfig.MetricsPath = "/" + s.CommonConfig.MetricsPath
+		logrus.Warnf("MetricsPath corrected to: %s", s.CommonConfig.MetricsPath)
+	}
+	
+	return nil
 }
