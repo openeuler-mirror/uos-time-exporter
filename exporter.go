@@ -6,6 +6,7 @@ package main
 import (
 	"time_exporter/internal/server"
 	"time_exporter/pkg/logger"
+	"time_exporter/pkg/utils"
 
 	"github.com/sirupsen/logrus"
 )
@@ -29,6 +30,13 @@ func Run(name string, version string) error {
 
 		s.Exit()
 	}()
+	
+	// 启动信号处理
+	go utils.HandleSignals(func() {
+		logrus.Info("Received shutdown signal, stopping server...")
+		s.Stop()
+	})
+	
 	select {
 	case <-s.ExitSignal:
 		s.Stop()
