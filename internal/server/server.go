@@ -102,7 +102,7 @@ func (s *Server) loadConfig() error {
 	} else {
 		logrus.Infof("Configuration loaded from: %s", *exporter.Configfile)
 	}
-	
+
 	// 应用日志级别配置
 	if s.CommonConfig.Log.Level != "" {
 		logrus.Infof("Setting log level to: %s", s.CommonConfig.Log.Level)
@@ -111,16 +111,16 @@ func (s *Server) loadConfig() error {
 			logrus.Warnf("Invalid log level '%s', using default", s.CommonConfig.Log.Level)
 		}
 	}
-	
+
 	// 验证配置
 	err = s.validateConfig()
 	if err != nil {
 		return fmt.Errorf("config validation failed: %v", err)
 	}
-	
-	logrus.Debugf("Server config: Address=%s, Port=%d, MetricsPath=%s", 
+
+	logrus.Debugf("Server config: Address=%s, Port=%d, MetricsPath=%s",
 		s.CommonConfig.Address, s.CommonConfig.Port, s.CommonConfig.MetricsPath)
-	
+
 	return nil
 }
 
@@ -266,20 +266,20 @@ func (s *Server) validateConfig() error {
 	if s.CommonConfig.Port <= 0 || s.CommonConfig.Port > 65535 {
 		return fmt.Errorf("invalid port number: %d", s.CommonConfig.Port)
 	}
-	
+
 	if s.CommonConfig.Address == "" {
 		return fmt.Errorf("address cannot be empty")
 	}
-	
+
 	if s.CommonConfig.MetricsPath == "" {
 		s.CommonConfig.MetricsPath = "/metrics"
 		logrus.Warn("MetricsPath is empty, using default: /metrics")
 	}
-	
+
 	if !strings.HasPrefix(s.CommonConfig.MetricsPath, "/") {
 		s.CommonConfig.MetricsPath = "/" + s.CommonConfig.MetricsPath
 		logrus.Warnf("MetricsPath corrected to: %s", s.CommonConfig.MetricsPath)
 	}
-	
+
 	return nil
 }

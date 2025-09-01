@@ -64,9 +64,3 @@ func Contains(slice []string, item string) bool {
 func StringPtr(s string) *string {
 	return &s
 }
-
-// FileExists 检查文件是否存在
-func FileExists(filename string) bool {
-	_, err := os.Stat(filename)
-	return !os.IsNotExist(err)
-}
