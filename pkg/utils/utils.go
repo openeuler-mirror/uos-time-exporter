@@ -6,7 +6,6 @@ package utils
 import (
 	"fmt"
 	"net/url"
-	"os"
 	"strings"
 )
 
