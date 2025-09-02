@@ -4,11 +4,12 @@
 package utils
 
 import (
-	"github.com/sirupsen/logrus"
 	"os"
 	"os/signal"
 	"sync"
 	"syscall"
+
+	"github.com/sirupsen/logrus"
 )
 
 func HandleSignals(function func()) {
@@ -23,3 +24,5 @@ func HandleSignals(function func()) {
 	logrus.Infof("service received signal: %v", sig)
 	callback.Do(function)
 }
+
+
