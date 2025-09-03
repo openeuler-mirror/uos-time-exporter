@@ -30,8 +30,10 @@ func Ratelimit(ratelimiter *ratelimit.RateLimiter) HandlerFunc {
 	logrus.Info("ratelimit middleware init")
 	logrus.Debugf("ratelimit middleware init rateLimitInterval: %v, rateLimitSize: %v\n", *rateLimitInterval, *rateLimitSize)
 	return func(req *Request) {
-		if err := ratelimiter.Get(); err != nil {
-			req.Error = err
+		// 使用客户端IP作为clientID
+		clientID := req.Request.RemoteAddr
+		if !ratelimiter.Allow(clientID) {
+			logrus.Warnf("Rate limit exceeded for client: %s", clientID)
 			req.Fail(429)
 		}
 	}
