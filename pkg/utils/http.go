@@ -18,3 +18,4 @@ func ValidateURI(uri string) error {
 	}
 	return nil
 }
+
