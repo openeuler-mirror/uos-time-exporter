@@ -17,12 +17,3 @@ func Contains(slice []string, item string) bool {
 func StringPtr(s string) *string {
 	return &s
 }
-
-// FileExists checks whether the given path exists and is a file (not directory).
-func FileExists(path string) bool {
-	info, err := os.Stat(path)
-	if err != nil {
-		return false
-	}
-	return !info.IsDir()
-}
