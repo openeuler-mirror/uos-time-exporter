@@ -4,10 +4,12 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
+	"os"
 	"sync"
 	"time"
 
@@ -16,11 +18,13 @@ import (
 	_ "time_exporter/internal/metrics"
 	"time_exporter/pkg/logger"
 	"time_exporter/pkg/ratelimit"
+	"time_exporter/pkg/utils"
 
 	"github.com/alecthomas/kingpin"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/sirupsen/logrus"
+	"gopkg.in/yaml.v2"
 )
 
 var defaultSeverVersion = "1.0.0"
@@ -30,12 +34,12 @@ type Server struct {
 	Version        string
 	CommonConfig   exporter.Config
 	promReg        *prometheus.Registry
+	handlers       []HandlerFunc
 	ExitSignal     chan struct{}
 	Error          error
 	callback       sync.Once
 	ExporterConfig config.Settings
 	server         *http.Server
-	rateLimiter    *ratelimit.RateLimiter
 }
 
 func NewServer(name, version string) *Server {
@@ -48,7 +52,6 @@ func NewServer(name, version string) *Server {
 		CommonConfig: exporter.DefaultConfig,
 		promReg:      prometheus.NewRegistry(),
 		ExitSignal:   make(chan struct{}),
-		rateLimiter:  ratelimit.NewRateLimiter(100, time.Second), // 默认每秒100个请求
 	}
 	return s
 }
@@ -69,6 +72,11 @@ func (s *Server) SetUp() error {
 		logrus.Errorf("Loading config file failed: %v", err)
 		return err
 	}
+	err = s.setupLog()
+	if err != nil {
+		logrus.Errorf("SetUp error: %v", err)
+		return err
+	}
 
 	err = s.setupHttpServer()
 	if err != nil {
@@ -87,127 +95,173 @@ func (s *Server) SetUp() error {
 	return nil
 }
 
-func (s *Server) parse() error {
-	kingpin.Parse()
+func (s *Server) setupLog() error {
+	// use the simplified LogConfig present in exporter.Config
+	cfg := logger.Config{
+		Level: s.CommonConfig.Log.Level,
+	}
+	logger.InitWithConfig(cfg)
 	return nil
 }
 
-func (s *Server) loadConfig() error {
-	// 加载基础配置
-	err := exporter.Unpack(&s.CommonConfig)
-	if err != nil {
-		logrus.Errorf("Failed to load config from file: %v", err)
-		logrus.Info("Using default configuration")
-		s.CommonConfig = exporter.DefaultConfig
-	} else {
-		logrus.Infof("Configuration loaded from: %s", *exporter.Configfile)
+func (s *Server) setupCmdArg() {
+	if config.ScrapeUrl != nil {
+		logrus.Info("Using command-line parameters to override configuration parameters")
+		s.ExporterConfig.ScrapeUri = *config.ScrapeUrl
+	}
+}
+
+func (s *Server) healthzHandler(w http.ResponseWriter, r *http.Request) {
+	// 构造健康检查响应
+	type healthzResponse struct {
+		Status  string `json:"status"`
+		Message string `json:"message"`
+	}
+	response := healthzResponse{
+		Status:  "ok",
+		Message: fmt.Sprintf("%s is running normally.", s.getName()),
 	}
 
-	// 应用日志级别配置
-	if s.CommonConfig.Log.Level != "" {
-		logrus.Infof("Setting log level to: %s", s.CommonConfig.Log.Level)
-		err := s.setLogLevel(s.CommonConfig.Log.Level)
-		if err != nil {
-			logrus.Warnf("Invalid log level '%s', using default", s.CommonConfig.Log.Level)
-		}
+	// 设置响应头为 JSON 格式
+	w.Header().Set("Content-Type", "application/json")
+
+	// 使用缓存区编码 JSON 数据，避免部分写入问题
+	buf := new(bytes.Buffer)
+	if err := json.NewEncoder(buf).Encode(response); err != nil {
+		// 记录详细的错误日志，包括请求上下文
+		logrus.WithFields(logrus.Fields{
+			"method": r.Method,
+			"path":   r.URL.Path,
+			"error":  err,
+		}).Error("Failed to encode healthz response")
+		http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+		return
 	}
 
-	// 验证配置
-	err = s.validateConfig()
-	if err != nil {
-		return fmt.Errorf("config validation failed: %v", err)
+	// 写入状态码并发送响应体
+	w.WriteHeader(http.StatusOK)
+	if _, err := buf.WriteTo(w); err != nil {
+		// 记录写入失败的日志
+		logrus.WithFields(logrus.Fields{
+			"method": r.Method,
+			"path":   r.URL.Path,
+			"error":  err,
+		}).Error("Failed to write healthz response to client")
 	}
+}
 
-	logrus.Debugf("Server config: Address=%s, Port=%d, MetricsPath=%s",
-		s.CommonConfig.Address, s.CommonConfig.Port, s.CommonConfig.MetricsPath)
-
-	return nil
+// 获取 Name 字段的线程安全方法
+func (s *Server) getName() string {
+	// s.mu.RLock()
+	// defer s.mu.RUnlock()
+	return s.Name
 }
 
 func (s *Server) setupHttpServer() error {
 	exporter.RegisterPrometheus(s.promReg)
-
 	mux := http.NewServeMux()
-	mux.Handle(s.CommonConfig.MetricsPath, promhttp.HandlerFor(s.promReg, promhttp.HandlerOpts{}))
-	mux.HandleFunc("/", s.indexHandler)
-	mux.HandleFunc("/health", s.healthHandler)
-	mux.HandleFunc("/ready", s.readinessHandler)
 
-	// 应用速率限制中间件
-	rateLimitedMux := s.rateLimiter.Middleware(mux)
+	// 注注册健康检查接口
+	mux.HandleFunc("/healthz", s.healthzHandler)
 
-	addr := fmt.Sprintf("%s:%d", s.CommonConfig.Address, s.CommonConfig.Port)
-	s.server = &http.Server{
-		Addr:    addr,
-		Handler: rateLimitedMux,
+	// 原有的路由注册逻辑
+	mux.Handle(s.CommonConfig.MetricsPath, s)
+	if *UseRatelimit {
+		// our ratelimit.NewRateLimiter signature is NewRateLimiter(limit int, window time.Duration)
+		rl := ratelimit.NewRateLimiter(*rateLimitSize, *rateLimitInterval)
+		s.Use(Ratelimit(rl))
 	}
-
-	logrus.Infof("HTTP server setup on %s with rate limiting", addr)
+	addr := fmt.Sprintf("%s:%d", s.CommonConfig.Address, s.CommonConfig.Port)
+	schema := "http"
+	fmt.Fprintf(os.Stdout, "Listening and serving %s on [%s://%s]\n", s.Name, schema, addr)
+	server := &http.Server{
+		Addr:    addr,
+		Handler: mux,
+	}
+	landConfig := LandingPageConfig{
+		Name:    s.Name,
+		Version: s.Version,
+		Links: []LandingPageLinks{
+			{
+				Text:    "Metrics",
+				Address: s.CommonConfig.MetricsPath,
+			},
+			{
+				Text:    "Health Check",
+				Address: "/healthz",
+			},
+		},
+	}
+	landPage, err := NewLandingPage(landConfig)
+	if err != nil {
+		logrus.Errorf("Failed to create landing page: %v", err)
+		return err
+	}
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		landPage.ServeHTTP(w, r)
+	})
+	favicon := NewFavicon()
+	mux.Handle("/favicon.ico", favicon)
+	s.server = server
+	logrus.Infof("Server is running on %s", addr)
+	if err != nil {
+		logrus.Errorf("Configuring the exporter failed: %v", err)
+		return err
+	}
 	return nil
 }
 
-func (s *Server) indexHandler(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "text/html")
-	fmt.Fprintf(w, `<html>
-<head><title>%s</title></head>
-<body>
-<h1>%s</h1>
-<p>Version: %s</p>
-<p><a href="%s">Metrics</a></p>
-<p><a href="/health">Health Check</a></p>
-<p><a href="/ready">Readiness Check</a></p>
-</body>
-</html>`, s.Name, s.Name, s.Version, s.CommonConfig.MetricsPath)
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	req := s.createRequest(w, r)
+	for _, handler := range s.handlers {
+		handler(req)
+		if req.Error != nil {
+			return
+		}
+	}
+	promhttp.HandlerFor(s.promReg, promhttp.HandlerOpts{}).ServeHTTP(w, r)
 }
 
-// healthHandler 健康检查端点
-func (s *Server) healthHandler(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-
-	status := s.GetHealthStatus()
-
-	// 根据服务状态设置HTTP状态码
-	if status["service"] == "healthy" {
-		w.WriteHeader(http.StatusOK)
-	} else {
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}
-
-	// 输出JSON格式的健康状态
-	fmt.Fprintf(w, `{"status":"%s","timestamp":"%s","version":"%s","details":{"http_server":"%s","prometheus":"%s"}}`,
-		status["service"], status["timestamp"], status["version"],
-		status["http_server"], status["prometheus"])
+func (s *Server) Use(handlerFuncs ...HandlerFunc) {
+	s.handlers = append(s.handlers, handlerFuncs...)
 }
 
-// readinessHandler 就绪检查端点
-func (s *Server) readinessHandler(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-
-	// 检查服务是否已准备好接收流量
-	if s.server == nil {
-		w.WriteHeader(http.StatusServiceUnavailable)
-		fmt.Fprintf(w, `{"status":"not ready","reason":"server not initialized","timestamp":"%s"}`,
-			time.Now().Format(time.RFC3339))
-		return
-	}
-
-	w.WriteHeader(http.StatusOK)
-	fmt.Fprintf(w, `{"status":"ready","timestamp":"%s","version":"%s"}`,
-		time.Now().Format(time.RFC3339), s.Version)
+func (s *Server) createRequest(w http.ResponseWriter, r *http.Request) *Request {
+	req := NewRequest(w, r)
+	req.handlers = s.handlers
+	return req
 }
 
 func (s *Server) Run() error {
-	logrus.Infof("Starting HTTP server on %s", s.server.Addr)
-	return s.server.ListenAndServe()
+	go utils.HandleSignals(s.Exit)
+	logrus.Infof("%s sucessfully setup. SetUp running.", s.Name)
+
+	logrus.Infof("Runing  %s", s.Name)
+	if err := s.server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		logrus.Errorf("ListenAndServe Error: %s\n", err)
+		return err
+	}
+	return nil
+}
+
+func (s *Server) PrintVersion() {
+	logrus.Printf("%s version: %s\n", s.Name, s.Version)
 }
 
 func (s *Server) Stop() {
-	logrus.Info("Stopping HTTP server...")
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	logrus.Info("Stopping Server")
+	logger.LogOutput("Shutting down server...")
+	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 	defer cancel()
 
 	if err := s.server.Shutdown(ctx); err != nil {
-		logrus.Errorf("Server shutdown failed: %v", err)
+		if ctx.Err() == context.DeadlineExceeded {
+			logrus.Warn("Server shutdown timed out")
+		} else {
+			logrus.Errorf("Server Shutdown Error: %s", err)
+		}
+	} else {
+		logrus.Info("Server gracefully stopped")
 	}
 }
 
@@ -217,69 +271,25 @@ func (s *Server) Exit() {
 	})
 }
 
-func (s *Server) PrintVersion() {
-	logrus.Infof("%s version %s", s.Name, s.Version)
-}
-
-// SetRateLimit 设置速率限制
-func (s *Server) SetRateLimit(requests int, window time.Duration) {
-	s.rateLimiter = ratelimit.NewRateLimiter(requests, window)
-	logrus.Infof("Rate limit set to %d requests per %v", requests, window)
-}
-
-// GetHealthStatus 获取服务健康状态
-func (s *Server) GetHealthStatus() map[string]interface{} {
-	status := map[string]interface{}{
-		"service":   "healthy",
-		"timestamp": time.Now().Format(time.RFC3339),
-		"version":   s.Version,
-		"uptime":    time.Since(time.Now()).String(), // 简化版，实际应该记录启动时间
-	}
-
-	// 检查HTTP服务器状态
-	if s.server != nil {
-		status["http_server"] = "running"
-	} else {
-		status["http_server"] = "not_initialized"
-		status["service"] = "degraded"
-	}
-
-	// 检查Prometheus注册器状态
-	if s.promReg != nil {
-		status["prometheus"] = "registered"
-	} else {
-		status["prometheus"] = "not_registered"
-		status["service"] = "degraded"
-	}
-
-	return status
-}
-
-// setLogLevel 设置日志级别
-func (s *Server) setLogLevel(level string) error {
-	logger.SetLogLevel(level)
+func (s *Server) parse() error {
+	kingpin.Parse()
 	return nil
 }
 
-// validateConfig 验证配置的有效性
-func (s *Server) validateConfig() error {
-	if s.CommonConfig.Port <= 0 || s.CommonConfig.Port > 65535 {
-		return fmt.Errorf("invalid port number: %d", s.CommonConfig.Port)
+func (s *Server) loadConfig() error {
+	content, err := os.ReadFile(*exporter.Configfile)
+	if err != nil {
+		logrus.Errorf("Failed to read config file: %v", err)
+		logrus.Info("Use default config")
+		return nil
 	}
-
-	if s.CommonConfig.Address == "" {
-		return fmt.Errorf("address cannot be empty")
+	err = yaml.Unmarshal(content, &s.CommonConfig)
+	if err != nil {
+		logrus.Errorf("Failed to parse config file: %v", err)
+		logrus.Info("Use default config")
+		return nil
 	}
-
-	if s.CommonConfig.MetricsPath == "" {
-		s.CommonConfig.MetricsPath = "/metrics"
-		logrus.Warn("MetricsPath is empty, using default: /metrics")
-	}
-
-	if !strings.HasPrefix(s.CommonConfig.MetricsPath, "/") {
-		s.CommonConfig.MetricsPath = "/" + s.CommonConfig.MetricsPath
-		logrus.Warnf("MetricsPath corrected to: %s", s.CommonConfig.MetricsPath)
-	}
-
+	logrus.Infof("Loaded config file from: %s", *exporter.Configfile)
+	logrus.Info("CommonConfig file loaded")
 	return nil
 }

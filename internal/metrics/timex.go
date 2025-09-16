@@ -181,3 +181,20 @@ func (c *TimeXCollector) Update(ch chan<- prometheus.Metric) error {
 
 	return nil
 }
+
+// Describe sends the descriptors of each metric over the provided channel.
+// This implements prometheus.Collector.
+func (c *TimeXCollector) Describe(ch chan<- *prometheus.Desc) {
+	for _, m := range c.metrics {
+		ch <- m.Desc
+	}
+}
+
+// Collect collects the metrics by calling Update and forwarding metrics to the channel.
+// This implements prometheus.Collector.
+func (c *TimeXCollector) Collect(ch chan<- prometheus.Metric) {
+	// Ignore errors during collection; log and continue.
+	if err := c.Update(ch); err != nil {
+		logrus.WithField("err", err).Warn("TimeXCollector update failed during Collect")
+	}
+}
