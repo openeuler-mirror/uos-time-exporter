@@ -38,10 +38,18 @@ func init() {
 }
 
 type Config struct {
+	// Logging is the new structured logger configuration.
 	Logging     logger.Config `yaml:"log"`
+	// Log is kept for backward compatibility with code that expects a simple LogConfig.
+	Log         LogConfig     `yaml:"-"`
 	Address     string        `yaml:"address"`
 	Port        int           `yaml:"port"`
 	MetricsPath string        `yaml:"metricsPath"`
+}
+
+// LogConfig preserves the simple previous shape used across the codebase.
+type LogConfig struct {
+	Level string `yaml:"level"`
 }
 
 func Unpack(config interface{}) error {
@@ -57,6 +65,12 @@ func Unpack(config interface{}) error {
 		err = yaml.NewDecoder(file).Decode(config)
 		if err != nil {
 			return err
+		}
+		// Backwards compatibility: if the target is exporter.Config, mirror Logging.Level to Log.Level
+		if cfg, ok := config.(*Config); ok {
+			if cfg.Log.Level == "" && cfg.Logging.Level != "" {
+				cfg.Log.Level = cfg.Logging.Level
+			}
 		}
 	}
 	return nil
