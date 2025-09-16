@@ -104,13 +104,6 @@ func (s *Server) setupLog() error {
 	return nil
 }
 
-func (s *Server) setupCmdArg() {
-	if config.ScrapeUrl != nil {
-		logrus.Info("Using command-line parameters to override configuration parameters")
-		s.ExporterConfig.ScrapeUri = *config.ScrapeUrl
-	}
-}
-
 func (s *Server) healthzHandler(w http.ResponseWriter, r *http.Request) {
 	// 构造健康检查响应
 	type healthzResponse struct {
@@ -152,8 +145,6 @@ func (s *Server) healthzHandler(w http.ResponseWriter, r *http.Request) {
 
 // 获取 Name 字段的线程安全方法
 func (s *Server) getName() string {
-	// s.mu.RLock()
-	// defer s.mu.RUnlock()
 	return s.Name
 }
 
@@ -204,10 +195,6 @@ func (s *Server) setupHttpServer() error {
 	mux.Handle("/favicon.ico", favicon)
 	s.server = server
 	logrus.Infof("Server is running on %s", addr)
-	if err != nil {
-		logrus.Errorf("Configuring the exporter failed: %v", err)
-		return err
-	}
 	return nil
 }
 
@@ -245,7 +232,7 @@ func (s *Server) Run() error {
 }
 
 func (s *Server) PrintVersion() {
-	logrus.Printf("%s version: %s\n", s.Name, s.Version)
+	logrus.Infof("%s version: %s", s.getName(), s.Version)
 }
 
 func (s *Server) Stop() {
