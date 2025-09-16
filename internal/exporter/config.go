@@ -5,8 +5,6 @@ package exporter
 
 import (
 	"os"
-	"time"
-	"time_exporter/pkg/logger"
 	"time_exporter/pkg/utils"
 
 	"github.com/alecthomas/kingpin"
@@ -17,11 +15,8 @@ import (
 var (
 	Configfile    *string
 	DefaultConfig = Config{
-		Logging: logger.Config{
-			Level:   "debug",
-			LogPath: "/var/log/exporter.log",
-			MaxSize: "10MB",
-			MaxAge:  time.Hour * 24 * 7,
+		Log: LogConfig{
+			Level: "info",
 		},
 		Address:     "127.0.0.1",
 		Port:        8080,
@@ -38,16 +33,13 @@ func init() {
 }
 
 type Config struct {
-	// Logging is the new structured logger configuration.
-	Logging     logger.Config `yaml:"log"`
-	// Log is kept for backward compatibility with code that expects a simple LogConfig.
-	Log         LogConfig     `yaml:"-"`
-	Address     string        `yaml:"address"`
-	Port        int           `yaml:"port"`
-	MetricsPath string        `yaml:"metricsPath"`
+	Log         LogConfig `yaml:"log"`
+	Address     string    `yaml:"address"`
+	Port        int       `yaml:"port"`
+	MetricsPath string    `yaml:"metricsPath"`
 }
 
-// LogConfig preserves the simple previous shape used across the codebase.
+// LogConfig is the simple logging shape used by the original codebase.
 type LogConfig struct {
 	Level string `yaml:"level"`
 }
@@ -65,12 +57,6 @@ func Unpack(config interface{}) error {
 		err = yaml.NewDecoder(file).Decode(config)
 		if err != nil {
 			return err
-		}
-		// Backwards compatibility: if the target is exporter.Config, mirror Logging.Level to Log.Level
-		if cfg, ok := config.(*Config); ok {
-			if cfg.Log.Level == "" && cfg.Logging.Level != "" {
-				cfg.Log.Level = cfg.Logging.Level
-			}
 		}
 	}
 	return nil
