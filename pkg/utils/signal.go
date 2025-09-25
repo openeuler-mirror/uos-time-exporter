@@ -25,7 +25,3 @@ func HandleSignals(function func()) {
 	callback.Do(function)
 }
 
-
-
-
-

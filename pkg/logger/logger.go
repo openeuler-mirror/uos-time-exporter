@@ -4,94 +4,58 @@
 package logger
 
 import (
-	"os"
-	"strconv"
+	formatter "gitee.com/weidongkl/logrus-formatter"
+	"github.com/sirupsen/logrus"
 	"strings"
 	"time"
-
-	"github.com/sirupsen/logrus"
 )
 
-// Config holds logging related configuration used elsewhere in the project.
 type Config struct {
 	Level   string        `yaml:"level"`
-	LogPath string        `yaml:"logPath"`
-	MaxSize string        `yaml:"maxSize"` // e.g. "10MB"
-	MaxAge  time.Duration `yaml:"maxAge"`
+	LogPath string        `yaml:"log_path"`
+	MaxSize string        `yaml:"max_size"`
+	MaxAge  time.Duration `yaml:"max_age"`
 }
 
-// InitDefaultLog 初始化默认日志（控制台，info级别）
-func InitDefaultLog() {
-	logrus.SetFormatter(&logrus.TextFormatter{
-		FullTimestamp:   true,
-		TimestampFormat: "2006-01-02 15:04:05",
-	})
-	logrus.SetLevel(logrus.InfoLevel)
-	logrus.Info("Logger initialized successfully")
+type fileLogConfig struct {
+	FileRotator *FileRotator
+	level       string
 }
 
-// SetLogLevel 设置日志级别
-func SetLogLevel(level string) {
-	switch strings.ToLower(level) {
+func NewConfig(level, logPath string, maxSize int64, maxAge time.Duration) fileLogConfig {
+	return fileLogConfig{
+		level:       level,
+		FileRotator: NewFileRotator(logPath, maxSize, maxAge),
+	}
+}
+
+func Init(config fileLogConfig) {
+	if config.FileRotator == nil {
+		logrus.SetOutput(logrus.StandardLogger().Out)
+	} else {
+		logrus.SetReportCaller(true)
+		logrus.SetFormatter(&formatter.Formatter{})
+		logrus.SetOutput(config.FileRotator)
+	}
+	switch level := strings.ToLower(config.level); level {
 	case "debug":
 		logrus.SetLevel(logrus.DebugLevel)
 	case "info":
 		logrus.SetLevel(logrus.InfoLevel)
-	case "warn", "warning":
+	case "warn":
 		logrus.SetLevel(logrus.WarnLevel)
-	case "error":
-		logrus.SetLevel(logrus.ErrorLevel)
 	default:
-		logrus.SetLevel(logrus.InfoLevel)
+		logrus.SetLevel(logrus.WarnLevel)
+		logrus.Warnf("unknown log level: %s, use default level: warn", level)
+		logrus.Warnf("support level is [debug,info,warn]")
 	}
 }
 
-// InitWithConfig initializes logging according to provided Config.
-// If LogPath is set, it attempts to create a FileRotator and set it as output.
-func InitWithConfig(cfg Config) {
-	// formatter
-	logrus.SetFormatter(&logrus.TextFormatter{
-		FullTimestamp:   true,
-		TimestampFormat: "2006-01-02 15:04:05",
+func InitDefaultLog() {
+	Init(fileLogConfig{
+		level: "info",
 	})
-
-	// level
-	SetLogLevel(cfg.Level)
-
-	// optional file output
-	if cfg.LogPath != "" {
-		// try to parse max size like "10MB" (fallback to 10MB)
-		size := int64(10 * 1024 * 1024)
-		if cfg.MaxSize != "" {
-			s := strings.ToUpper(strings.TrimSpace(cfg.MaxSize))
-			if strings.HasSuffix(s, "MB") {
-				v, err := strconv.ParseInt(strings.TrimSuffix(s, "MB"), 10, 64)
-				if err == nil {
-					size = v * 1024 * 1024
-				}
-			} else if strings.HasSuffix(s, "KB") {
-				v, err := strconv.ParseInt(strings.TrimSuffix(s, "KB"), 10, 64)
-				if err == nil {
-					size = v * 1024
-				}
-			} else {
-				v, err := strconv.ParseInt(s, 10, 64)
-				if err == nil {
-					size = v
-				}
-			}
-		}
-
-		// create rotator lazily to avoid a hard dependency here; ignore errors and fall back to stdout
-		fr := NewFileRotator(cfg.LogPath, size, cfg.MaxAge)
-		if fr != nil {
-			// set logrus output to file rotator
-			logrus.SetOutput(fr)
-		}
-	} else {
-		// default to stdout
-		logrus.SetOutput(os.Stdout)
-	}
-
-	logrus.Info("Logger initialized with provided config")
+	logrus.SetFormatter(&logrus.TextFormatter{
+		DisableTimestamp: true,
+	})
 }

@@ -3,6 +3,7 @@ module time_exporter
 go 1.22.8
 
 require (
+	gitee.com/weidongkl/logrus-formatter v1.1.0
 	github.com/alecthomas/kingpin v2.2.6+incompatible
 	github.com/beevik/ntp v1.4.3
 	github.com/dustin/go-humanize v1.0.1
