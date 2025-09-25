@@ -4,89 +4,80 @@
 package ratelimit
 
 import (
-	"net/http"
-	"sync"
+	"errors"
 	"time"
-
-	"github.com/sirupsen/logrus"
 )
 
-// RateLimiter 限流器结构
+var (
+	ErrRateLimited   = errors.New("rate limited")
+	ErrRateLimitSize = errors.New("limit must be greater than zero")
+	ErrRateLimitTime = errors.New("invalid limit")
+)
+
 type RateLimiter struct {
-	requests map[string]*clientInfo
-	mutex    sync.RWMutex
-	limit    int
-	window   time.Duration
+	tokens chan struct{}
+	limit  time.Duration
+	ticker *time.Ticker
 }
 
-type clientInfo struct {
-	requests  []time.Time
-	lastClean time.Time
-}
-
-// NewRateLimiter 创建新的限流器
-func NewRateLimiter(limit int, window time.Duration) *RateLimiter {
-	return &RateLimiter{
-		requests: make(map[string]*clientInfo),
-		limit:    limit,
-		window:   window,
+func NewRateLimiter(limit time.Duration, chanSize int) (*RateLimiter, error) {
+	if chanSize <= 0 {
+		return nil, ErrRateLimitSize
 	}
-}
-
-// Allow 检查是否允许请求
-func (rl *RateLimiter) Allow(clientID string) bool {
-	rl.mutex.Lock()
-	defer rl.mutex.Unlock()
-
-	now := time.Now()
-	client, exists := rl.requests[clientID]
-	if !exists {
-		client = &clientInfo{
-			requests:  make([]time.Time, 0),
-			lastClean: now,
-		}
-		rl.requests[clientID] = client
+	if limit <= 0 {
+		return nil, ErrRateLimitTime
+	}
+	rl := &RateLimiter{
+		tokens: make(chan struct{}, chanSize),
+		limit:  limit,
+		ticker: time.NewTicker(limit),
 	}
 
-	// 清理过期请求
-	rl.cleanExpiredRequests(client, now)
-
-	// 检查是否超过限制
-	if len(client.requests) >= rl.limit {
-		return false
+	for i := 0; i < chanSize; i++ {
+		rl.tokens <- struct{}{}
 	}
 
-	// 记录新请求
-	client.requests = append(client.requests, now)
-	return true
+	go rl.startRefreshTokens()
+	return rl, nil
 }
 
-// cleanExpiredRequests 清理过期请求
-func (rl *RateLimiter) cleanExpiredRequests(client *clientInfo, now time.Time) {
-	cutoff := now.Add(-rl.window)
-	validRequests := make([]time.Time, 0)
-
-	for _, reqTime := range client.requests {
-		if reqTime.After(cutoff) {
-			validRequests = append(validRequests, reqTime)
+func (rl *RateLimiter) startRefreshTokens() {
+	for range rl.ticker.C {
+		select {
+		case rl.tokens <- struct{}{}:
+		default:
 		}
 	}
-
-	client.requests = validRequests
-	client.lastClean = now
 }
 
-// Middleware HTTP中间件
-func (rl *RateLimiter) Middleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		clientID := r.RemoteAddr
+func (rl *RateLimiter) Get() error {
+	select {
+	case _, ok := <-rl.tokens:
+		if ok {
+			return nil
+		}
+		return ErrRateLimited
+	default:
+		return ErrRateLimited
+	}
+}
 
-		if !rl.Allow(clientID) {
-			logrus.Warnf("Rate limit exceeded for client: %s", clientID)
-			http.Error(w, "Rate limit exceeded", http.StatusTooManyRequests)
+func (rl *RateLimiter) Stop() {
+	rl.ticker.Stop()
+	close(rl.tokens)
+	clearChannel(rl.tokens)
+
+}
+
+func clearChannel(ch chan struct{}) {
+	for {
+		select {
+		case _, ok := <-ch:
+			if !ok {
+				return
+			}
+		default:
 			return
 		}
-
-		next.ServeHTTP(w, r)
-	})
+	}
 }

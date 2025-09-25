@@ -4,10 +4,11 @@
 package logger
 
 import (
-	formatter "gitee.com/weidongkl/logrus-formatter"
-	"github.com/sirupsen/logrus"
 	"strings"
 	"time"
+
+	formatter "gitee.com/weidongkl/logrus-formatter"
+	"github.com/sirupsen/logrus"
 )
 
 type Config struct {

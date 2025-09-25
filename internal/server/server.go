@@ -161,9 +161,12 @@ func (s *Server) setupHttpServer() error {
 	// 原有的路由注册逻辑
 	mux.Handle(s.CommonConfig.MetricsPath, s)
 	if *UseRatelimit {
-		// our ratelimit.NewRateLimiter signature is NewRateLimiter(limit int, window time.Duration)
-		rl := ratelimit.NewRateLimiter(*rateLimitSize, *rateLimitInterval)
-		s.Use(Ratelimit(rl))
+		rl, err := ratelimit.NewRateLimiter(*rateLimitInterval, *rateLimitSize)
+		if err != nil {
+			logrus.Errorf("ratelimit middleware init error: %v", err)
+		} else {
+			s.Use(Ratelimit(rl))
+		}
 	}
 	addr := fmt.Sprintf("%s:%d", s.CommonConfig.Address, s.CommonConfig.Port)
 	schema := "http"

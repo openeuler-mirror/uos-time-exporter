@@ -1,138 +1,109 @@
-// SPDX-FileCopyrightText: 2025 UnionTech Software Technology Co., Ltd.
-// SPDX-License-Identifier: MIT
-
 package ratelimit
 
 import (
-	"net/http"
-	"net/http/httptest"
+	"fmt"
 	"testing"
 	"time"
 )
 
 func TestNewRateLimiter(t *testing.T) {
 	tests := []struct {
-		name   string
-		limit  int
-		window time.Duration
+		name     string
+		limit    time.Duration
+		chanSize int
+		expected error
 	}{
-		{"Normal", 10, time.Second},
-		{"SmallLimit", 1, time.Minute},
-		{"LargeLimit", 1000, time.Millisecond * 100},
+		{"Normal", time.Second, 5, nil},                       // Valid case
+		{"InvalidLimit", -time.Second, 5, ErrRateLimitTime},   // Invalid limit
+		{"InvalidChanSize", time.Second, 0, ErrRateLimitSize}, // Invalid channel size
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			rl := NewRateLimiter(tt.limit, tt.window)
-			if rl == nil {
+			rl, err := NewRateLimiter(tt.limit, tt.chanSize)
+			if err != nil && err != tt.expected {
+				t.Fatalf("expected error %v, got %v", tt.expected, err)
+			}
+			if err == nil && rl == nil {
 				t.Fatal("expected non-nil rate limiter")
-			}
-			if rl.limit != tt.limit {
-				t.Errorf("expected limit %d, got %d", tt.limit, rl.limit)
-			}
-			if rl.window != tt.window {
-				t.Errorf("expected window %v, got %v", tt.window, rl.window)
 			}
 		})
 	}
 }
 
-func TestRateLimiter_Allow(t *testing.T) {
-	rl := NewRateLimiter(2, time.Second)
-	clientID := "test-client"
+func TestRateLimiter_Get(t *testing.T) {
+	rl, err := NewRateLimiter(time.Second, 2)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	defer rl.Stop()
 
-	// First request should be allowed
-	if !rl.Allow(clientID) {
-		t.Error("first request should be allowed")
+	if err := rl.Get(); err != nil {
+		t.Fatalf("expected token, got error: %v", err)
 	}
 
-	// Second request should be allowed
-	if !rl.Allow(clientID) {
-		t.Error("second request should be allowed")
+	if err := rl.Get(); err != nil {
+		t.Fatalf("expected token, got error: %v", err)
 	}
 
-	// Third request should be denied (exceeds limit)
-	if rl.Allow(clientID) {
-		t.Error("third request should be denied")
-	}
-}
-
-func TestRateLimiter_AllowAfterWindow(t *testing.T) {
-	rl := NewRateLimiter(1, time.Millisecond*100)
-	clientID := "test-client"
-
-	// First request should be allowed
-	if !rl.Allow(clientID) {
-		t.Error("first request should be allowed")
-	}
-
-	// Second request should be denied
-	if rl.Allow(clientID) {
-		t.Error("second request should be denied")
-	}
-
-	// Wait for window to pass
-	time.Sleep(time.Millisecond * 150)
-
-	// Third request should be allowed after window
-	if !rl.Allow(clientID) {
-		t.Error("request after window should be allowed")
+	if err := rl.Get(); err != ErrRateLimited {
+		t.Fatalf("expected rate limit error, got: %v", err)
 	}
 }
 
-func TestRateLimiter_Middleware(t *testing.T) {
-	rl := NewRateLimiter(1, time.Second)
-
-	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("OK"))
-	})
-
-	middleware := rl.Middleware(handler)
-
-	// First request should succeed
-	req1 := httptest.NewRequest("GET", "/test", nil)
-	req1.RemoteAddr = "127.0.0.1:12345"
-	w1 := httptest.NewRecorder()
-	middleware.ServeHTTP(w1, req1)
-
-	if w1.Code != http.StatusOK {
-		t.Errorf("expected status 200, got %d", w1.Code)
+func TestRateLimiter_Stop(t *testing.T) {
+	rl, err := NewRateLimiter(time.Second, 2)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// Second request should be rate limited
-	req2 := httptest.NewRequest("GET", "/test", nil)
-	req2.RemoteAddr = "127.0.0.1:12345"
-	w2 := httptest.NewRecorder()
-	middleware.ServeHTTP(w2, req2)
+	rl.Stop()
 
-	if w2.Code != http.StatusTooManyRequests {
-		t.Errorf("expected status 429, got %d", w2.Code)
+	if err := rl.Get(); err != ErrRateLimited {
+		t.Fatalf("expected rate limit error after Stop, got: %v", err)
 	}
 }
 
-func TestRateLimiter_DifferentClients(t *testing.T) {
-	rl := NewRateLimiter(1, time.Second)
+func TestRateLimiter_TokenRefill(t *testing.T) {
+	rl, err := NewRateLimiter(100*time.Millisecond, 2)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	defer rl.Stop()
 
-	client1 := "client1"
-	client2 := "client2"
-
-	// Both clients should be allowed their first request
-	if !rl.Allow(client1) {
-		t.Error("client1 first request should be allowed")
+	if err := rl.Get(); err != nil {
+		t.Fatalf("expected token, got error: %v", err)
+	}
+	if err := rl.Get(); err != nil {
+		t.Fatalf("expected token, got error: %v", err)
 	}
 
-	if !rl.Allow(client2) {
-		t.Error("client2 first request should be allowed")
+	if err := rl.Get(); err != ErrRateLimited {
+		t.Fatalf("expected rate limit error, got: %v", err)
 	}
 
-	// Both clients should be denied their second request
-	if rl.Allow(client1) {
-		t.Error("client1 second request should be denied")
-	}
-
-	if rl.Allow(client2) {
-		t.Error("client2 second request should be denied")
+	time.Sleep(102 * time.Millisecond)
+	if err := rl.Get(); err != nil {
+		t.Fatalf("expected token after refill, got error: %v", err)
 	}
 }
 
+func TestWd(t *testing.T) {
+	ch := make(chan int, 3) // 创建一个带缓冲的 channel
+
+	ch <- 1
+	ch <- 2
+	ch <- 3
+
+	close(ch)
+
+	for i := 0; i < 5; i++ {
+		value, ok := <-ch
+		if !ok {
+			fmt.Println("Channel 已关闭，没有更多数据")
+		} else {
+			fmt.Println("接收到数据:", value)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+}

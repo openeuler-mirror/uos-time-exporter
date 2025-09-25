@@ -41,30 +41,21 @@ type Collector interface {
 }
 
 func init() {
-	// 获取默认配置
-	cfg := DefaultTimeConfig()
+	cfg := LoadConfig("/etc/uos-exporter/time-exporter.yaml")
 
-	// 注册基础时间收集器
+	registerCollector("chrony", true, func() (Collector, error) {
+		return NewChronyCollector(&cfg.ChronyConfig), nil
+	})
 	registerCollector("time", true, func() (Collector, error) {
 		return NewTimeCollector(), nil
 	})
-
-	// 注册NTP收集器
+	registerCollector("timex", true, func() (Collector, error) {
+		return NewTimeXCollector(), nil
+	})
 	registerCollector("ntp", true, func() (Collector, error) {
 		return NewNTPCollector(&cfg.NTPConfig), nil
 	})
 
-	// 注册TimeX收集器
-	registerCollector("timex", true, func() (Collector, error) {
-		return NewTimeXCollector(), nil
-	})
-	
-	// 注册Chrony收集器
-	registerCollector("chrony", true, func() (Collector, error) {
-		return NewChronyCollector(&cfg.ChronyConfig), nil
-	})
-
-	// 注册到exporter
 	exporter.Register(func() prometheus.Collector {
 		nc, _ := NewNodeCollector()
 		return nc

@@ -59,32 +59,33 @@ func (fr *FileRotator) Write(p []byte) (n int, err error) {
 }
 
 func (fr *FileRotator) setupCurrent() error {
-	if fr.current != nil {
-		return nil
+	if fr.current == nil {
+		fileinfo, err := os.Stat(fr.basePath)
+		if err == nil {
+			fr.current, err = os.OpenFile(fr.basePath, os.O_APPEND|os.O_WRONLY, 0644)
+			if err != nil {
+				return err
+			}
+			fr.size = fileinfo.Size()
+			fr.startTime = fileinfo.ModTime()
+		} else if os.IsNotExist(err) {
+			fr.current, err = os.Create(fr.basePath)
+			if err != nil {
+				return err
+			}
+			fr.startTime = time.Now()
+		} else {
+			return err
+		}
 	}
-
-	file, err := os.OpenFile(fr.basePath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
-	if err != nil {
-		return err
-	}
-
-	info, err := file.Stat()
-	if err != nil {
-		file.Close()
-		return err
-	}
-
-	fr.current = file
-	fr.size = info.Size()
-	fr.startTime = time.Now()
 	return nil
 }
 
 func (fr *FileRotator) shouldRotate() bool {
-	if fr.maxSize > 0 && fr.size >= fr.maxSize {
+	if fr.maxSize > 0 && fr.size > fr.maxSize {
 		return true
 	}
-	if fr.maxAge > 0 && time.Since(fr.startTime) >= fr.maxAge {
+	if fr.maxAge > 0 && time.Since(fr.startTime) > fr.maxAge {
 		return true
 	}
 	return false
@@ -92,35 +93,43 @@ func (fr *FileRotator) shouldRotate() bool {
 
 func (fr *FileRotator) rotate() error {
 	if fr.current != nil {
-		fr.current.Close()
-		fr.current = nil
-	}
-
-	// 生成轮转文件名
-	timestamp := time.Now().Format("20060102-150405")
-	rotatedPath := fmt.Sprintf("%s.%s", fr.basePath, timestamp)
-
-	// 移动当前文件
-	if utils.FileExists(fr.basePath) {
-		err := os.Rename(fr.basePath, rotatedPath)
+		err := fr.current.Close()
 		if err != nil {
 			return err
 		}
 	}
 
-	// 清理旧文件
-	fr.cleanup()
-
-	// 重置状态
+	for i := fr.keepFiles - 1; i > 0; i-- {
+		if !utils.FileExists(fr.getLogPath(i)) {
+			continue
+		}
+		if i == fr.keepFiles-1 {
+			err := os.Remove(fr.getLogPath(i))
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		err := os.Rename(fr.getLogPath(i), fr.getLogPath(i+1))
+		if err != nil {
+			return err
+		}
+	}
+	err := os.Rename(fr.basePath, fr.getLogPath(1))
+	if err != nil {
+		return err
+	}
+	fr.current, err = os.Create(fr.basePath)
+	if err != nil {
+		return err
+	}
 	fr.size = 0
 	fr.startTime = time.Now()
-
-	return fr.setupCurrent()
+	return nil
 }
 
-func (fr *FileRotator) cleanup() {
-	// 简化版清理，实际应该根据keepFiles数量清理
-	// 这里暂时不实现复杂的清理逻辑
+func (fr *FileRotator) getLogPath(number int) string {
+	return fmt.Sprintf("%s.%d", fr.basePath, number)
 }
 
 func (fr *FileRotator) Close() error {
