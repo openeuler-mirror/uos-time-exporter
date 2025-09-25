@@ -4,11 +4,11 @@
 package metrics
 
 import (
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v2"
 )
 
@@ -24,23 +24,26 @@ type ChronyConfig struct {
 
 func LoadConfig(filePath string) *TimeConfig {
 	if strings.TrimSpace(filePath) == "" {
-		log.Fatalf("empty yaml config path")
+		logrus.Warn("empty yaml config path, using default config")
+		return DefaultTimeConfig()
 	}
 
 	absFilePath, err := filepath.Abs(filePath)
 	if err != nil {
-		log.Fatalf("can't normalize yaml config path")
+		logrus.Warnf("can't normalize yaml config path: %v", err)
+		return DefaultTimeConfig()
 	}
 
 	yamlContent, err := os.ReadFile(absFilePath)
 	if err != nil {
-		log.Fatalf("can't read yaml config: %v", err)
+		logrus.Warnf("can't read yaml config: %v", err)
+		return DefaultTimeConfig()
 	}
 
 	var configFile TimeConfig
-	err = yaml.Unmarshal(yamlContent, &configFile)
-	if err != nil {
-		log.Fatalf("can't parse yaml config: %v", err)
+	if err := yaml.Unmarshal(yamlContent, &configFile); err != nil {
+		logrus.Warnf("can't parse yaml config: %v", err)
+		return DefaultTimeConfig()
 	}
 
 	return &configFile
