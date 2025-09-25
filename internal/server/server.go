@@ -21,6 +21,7 @@ import (
 	"time_exporter/pkg/utils"
 
 	"github.com/alecthomas/kingpin"
+	"github.com/dustin/go-humanize"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/sirupsen/logrus"
@@ -96,11 +97,13 @@ func (s *Server) SetUp() error {
 }
 
 func (s *Server) setupLog() error {
-	// use the simplified LogConfig present in exporter.Config
-	cfg := logger.Config{
-		Level: s.CommonConfig.Log.Level,
+	size, err := humanize.ParseBytes(s.CommonConfig.Logging.MaxSize)
+	if err != nil {
+		logrus.Errorf("Parsing log size failed: %v", err)
+		return err
 	}
-	logger.InitWithConfig(cfg)
+	logConfig := logger.NewConfig(s.CommonConfig.Logging.Level, s.CommonConfig.Logging.LogPath, int64(size), s.CommonConfig.Logging.MaxAge)
+	logger.Init(logConfig)
 	return nil
 }
 

@@ -5,6 +5,8 @@ package exporter
 
 import (
 	"os"
+	"time"
+	"time_exporter/pkg/logger"
 	"time_exporter/pkg/utils"
 
 	"github.com/alecthomas/kingpin"
@@ -15,8 +17,11 @@ import (
 var (
 	Configfile    *string
 	DefaultConfig = Config{
-		Log: LogConfig{
-			Level: "info",
+		Logging: logger.Config{
+			Level:   "debug",
+			LogPath: "/var/log/exporter.log",
+			MaxSize: "10MB",
+			MaxAge:  time.Hour * 24 * 7,
 		},
 		Address:     "127.0.0.1",
 		Port:        8080,
@@ -33,15 +38,10 @@ func init() {
 }
 
 type Config struct {
-	Log         LogConfig `yaml:"log"`
-	Address     string    `yaml:"address"`
-	Port        int       `yaml:"port"`
-	MetricsPath string    `yaml:"metricsPath"`
-}
-
-// LogConfig is the simple logging shape used by the original codebase.
-type LogConfig struct {
-	Level string `yaml:"level"`
+	Logging     logger.Config `yaml:"log"`
+	Address     string        `yaml:"address"`
+	Port        int           `yaml:"port"`
+	MetricsPath string        `yaml:"metricsPath"`
 }
 
 func Unpack(config interface{}) error {

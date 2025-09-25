@@ -36,7 +36,9 @@ func main() {
 
 	logrus.Info("Time exporter initialized successfully")
 
-	// 暂时退出，后续版本将添加实际功能
-	logrus.Info("Exiting...")
-	os.Exit(0)
+	if err := Run(Name, Version); err != nil {
+		logrus.Errorf("Exporter exited with error: %v", err)
+		fmt.Fprintf(os.Stderr, "Exporter error: %v\n", err)
+		os.Exit(1)
+	}
 }
