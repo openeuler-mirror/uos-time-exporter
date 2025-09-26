@@ -5,14 +5,12 @@ package main
 
 import (
 	"time_exporter/internal/server"
-	"time_exporter/pkg/logger"
 	"time_exporter/pkg/utils"
 
 	"github.com/sirupsen/logrus"
 )
 
 func Run(name string, version string) error {
-	logger.InitDefaultLog()
 	s := server.NewServer(name, version)
 
 	s.PrintVersion()
@@ -37,10 +35,8 @@ func Run(name string, version string) error {
 		s.Stop()
 	})
 
-	select {
-	case <-s.ExitSignal:
-		s.Stop()
-		logrus.Info("Exit exporter server completed")
-		return s.Error
-	}
+	<-s.ExitSignal
+	s.Stop()
+	logrus.Info("Exit exporter server completed")
+	return s.Error
 }

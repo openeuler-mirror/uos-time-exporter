@@ -18,7 +18,6 @@ import (
 	_ "time_exporter/internal/metrics"
 	"time_exporter/pkg/logger"
 	"time_exporter/pkg/ratelimit"
-	"time_exporter/pkg/utils"
 
 	"github.com/alecthomas/kingpin"
 	"github.com/dustin/go-humanize"
@@ -41,6 +40,8 @@ type Server struct {
 	callback       sync.Once
 	ExporterConfig config.Settings
 	server         *http.Server
+	rateLimiter    *ratelimit.RateLimiter
+	stopOnce       sync.Once
 }
 
 func NewServer(name, version string) *Server {
@@ -120,6 +121,7 @@ func (s *Server) healthzHandler(w http.ResponseWriter, r *http.Request) {
 
 	// 设置响应头为 JSON 格式
 	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store, max-age=0")
 
 	// 使用缓存区编码 JSON 数据，避免部分写入问题
 	buf := new(bytes.Buffer)
@@ -165,6 +167,10 @@ func (s *Server) setupHttpServer() error {
 		if err != nil {
 			logrus.Errorf("ratelimit middleware init error: %v", err)
 		} else {
+			if s.rateLimiter != nil {
+				s.rateLimiter.Stop()
+			}
+			s.rateLimiter = rl
 			s.Use(Ratelimit(rl))
 		}
 	}
@@ -172,8 +178,12 @@ func (s *Server) setupHttpServer() error {
 	schema := "http"
 	fmt.Fprintf(os.Stdout, "Listening and serving %s on [%s://%s]\n", s.Name, schema, addr)
 	server := &http.Server{
-		Addr:    addr,
-		Handler: mux,
+		Addr:              addr,
+		Handler:           mux,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 	landConfig := LandingPageConfig{
 		Name:    s.Name,
@@ -226,7 +236,6 @@ func (s *Server) createRequest(w http.ResponseWriter, r *http.Request) *Request 
 }
 
 func (s *Server) Run() error {
-	go utils.HandleSignals(s.Exit)
 	logrus.Infof("%s sucessfully setup. SetUp running.", s.Name)
 
 	logrus.Infof("Runing  %s", s.Name)
@@ -242,20 +251,31 @@ func (s *Server) PrintVersion() {
 }
 
 func (s *Server) Stop() {
-	logrus.Info("Stopping Server")
-	logger.LogOutput("Shutting down server...")
-	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
-	defer cancel()
-
-	if err := s.server.Shutdown(ctx); err != nil {
-		if ctx.Err() == context.DeadlineExceeded {
-			logrus.Warn("Server shutdown timed out")
-		} else {
-			logrus.Errorf("Server Shutdown Error: %s", err)
+	s.stopOnce.Do(func() {
+		logrus.Info("Stopping Server")
+		logger.LogOutput("Shutting down server...")
+		if s.rateLimiter != nil {
+			s.rateLimiter.Stop()
+			s.rateLimiter = nil
 		}
-	} else {
-		logrus.Info("Server gracefully stopped")
-	}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
+		defer cancel()
+
+		if s.server == nil {
+			return
+		}
+
+		if err := s.server.Shutdown(ctx); err != nil {
+			if ctx.Err() == context.DeadlineExceeded {
+				logrus.Warn("Server shutdown timed out")
+			} else {
+				logrus.Errorf("Server Shutdown Error: %s", err)
+			}
+		} else {
+			logrus.Info("Server gracefully stopped")
+		}
+	})
 }
 
 func (s *Server) Exit() {
