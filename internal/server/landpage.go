@@ -236,8 +236,6 @@ func (h *LandingPageHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "text/html; charset=UTF-8")
+	w.Header().Set("Cache-Control", "no-store, max-age=0")
 	w.Write(h.landingPage)
 }
-
-
-
