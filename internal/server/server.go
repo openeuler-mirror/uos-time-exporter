@@ -15,7 +15,7 @@ import (
 
 	"time_exporter/config"
 	"time_exporter/internal/exporter"
-	_ "time_exporter/internal/metrics"
+	"time_exporter/internal/metrics"
 	"time_exporter/pkg/logger"
 	"time_exporter/pkg/ratelimit"
 
@@ -77,6 +77,15 @@ func (s *Server) SetUp() error {
 	err = s.setupLog()
 	if err != nil {
 		logrus.Errorf("SetUp error: %v", err)
+		return err
+	}
+	if exporter.Configfile != nil {
+		metrics.SetConfigPath(*exporter.Configfile)
+	} else {
+		metrics.SetConfigPath("")
+	}
+	if err := metrics.RegisterCollectors(); err != nil {
+		logrus.Errorf("Register collectors failed: %v", err)
 		return err
 	}
 

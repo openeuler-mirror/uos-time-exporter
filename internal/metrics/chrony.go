@@ -4,17 +4,21 @@
 package metrics
 
 import (
+	"context"
+	"fmt"
 	"math"
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/sirupsen/logrus"
 )
 
 const (
-	chronysubsystem = "chrony"
+	chronysubsystem      = "chrony"
+	chronyCommandTimeout = 5 * time.Second
 )
 
 type ChronyCollector struct {
@@ -327,9 +331,15 @@ func (c *ChronyCollector) isChronyAvailable() bool {
 }
 
 func (c *ChronyCollector) execChronyc(command string) (string, error) {
-	cmd := exec.Command("chronyc", "-c", command)
+	ctx, cancel := context.WithTimeout(context.Background(), chronyCommandTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "chronyc", "-c", command)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
+		if ctx.Err() == context.DeadlineExceeded {
+			return "", fmt.Errorf("chronyc command timeout after %s", chronyCommandTimeout)
+		}
 		return "", err
 	}
 	return string(output), nil
