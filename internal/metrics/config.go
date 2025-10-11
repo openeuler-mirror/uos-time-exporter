@@ -22,8 +22,16 @@ var (
 )
 
 type TimeConfig struct {
-	ChronyConfig ChronyConfig `yaml:"chrony_config"`
-	NTPConfig    NTPConfig    `yaml:"ntp_config"`
+	Collectors   CollectorConfig `yaml:"collectors"`
+	ChronyConfig ChronyConfig    `yaml:"chrony_config"`
+	NTPConfig    NTPConfig       `yaml:"ntp_config"`
+}
+
+type CollectorConfig struct {
+	Chrony *bool `yaml:"chrony"`
+	Time   *bool `yaml:"time"`
+	Timex  *bool `yaml:"timex"`
+	NTP    *bool `yaml:"ntp"`
 }
 
 type ChronyConfig struct {
@@ -55,12 +63,14 @@ func LoadConfig(filePath string) *TimeConfig {
 		return DefaultTimeConfig()
 	}
 
+	configFile.applyDefaults()
 	return &configFile
 }
 
 // DefaultTimeConfig 默认配置
 func DefaultTimeConfig() *TimeConfig {
 	return &TimeConfig{
+		Collectors: defaultCollectorConfig(),
 		NTPConfig: NTPConfig{
 			NtpServer:          "pool.ntp.org",
 			NtpProtocolVersion: 4,
@@ -71,6 +81,49 @@ func DefaultTimeConfig() *TimeConfig {
 			ChronyAddress: "pool.ntp.org",
 			ChronyPort:    323,
 		},
+	}
+}
+
+func defaultCollectorConfig() CollectorConfig {
+	t := true
+	return CollectorConfig{
+		Chrony: &t,
+		Time:   &t,
+		Timex:  &t,
+		NTP:    &t,
+	}
+}
+
+func (cfg *TimeConfig) applyDefaults() {
+	if cfg.Collectors.Chrony == nil || cfg.Collectors.Time == nil || cfg.Collectors.Timex == nil || cfg.Collectors.NTP == nil {
+		defaults := defaultCollectorConfig()
+		if cfg.Collectors.Chrony == nil {
+			cfg.Collectors.Chrony = defaults.Chrony
+		}
+		if cfg.Collectors.Time == nil {
+			cfg.Collectors.Time = defaults.Time
+		}
+		if cfg.Collectors.Timex == nil {
+			cfg.Collectors.Timex = defaults.Timex
+		}
+		if cfg.Collectors.NTP == nil {
+			cfg.Collectors.NTP = defaults.NTP
+		}
+	}
+}
+
+func (cc CollectorConfig) enabled(name string) bool {
+	switch name {
+	case "chrony":
+		return cc.Chrony != nil && *cc.Chrony
+	case "time":
+		return cc.Time != nil && *cc.Time
+	case "timex":
+		return cc.Timex != nil && *cc.Timex
+	case "ntp":
+		return cc.NTP != nil && *cc.NTP
+	default:
+		return true
 	}
 }
 
