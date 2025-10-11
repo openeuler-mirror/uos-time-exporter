@@ -4,6 +4,12 @@ metricsPath: "/metrics"
 log:
   level: "debug"
 
+collectors:
+  chrony: true
+  time: true
+  timex: true
+  ntp: true
+
 ntp_config:
   ntp_server: pool.ntp.org
   ntp_protocol_version: 4

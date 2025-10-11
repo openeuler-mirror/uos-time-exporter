@@ -110,6 +110,9 @@ func RegisterCollectors() error {
 		return nil
 	}
 
+	cfg := getConfig()
+	applyCollectorConfig(cfg.Collectors)
+
 	nc, err := NewNodeCollector()
 	if err != nil {
 		return err
@@ -117,6 +120,19 @@ func RegisterCollectors() error {
 	exporter.Register(nc)
 	collectorsPresent = true
 	return nil
+}
+
+func applyCollectorConfig(cfg CollectorConfig) {
+	setCollectorEnabled("chrony", cfg.enabled("chrony"))
+	setCollectorEnabled("time", cfg.enabled("time"))
+	setCollectorEnabled("timex", cfg.enabled("timex"))
+	setCollectorEnabled("ntp", cfg.enabled("ntp"))
+}
+
+func setCollectorEnabled(name string, enabled bool) {
+	if state, ok := collectorState[name]; ok {
+		*state = enabled
+	}
 }
 
 func (c *NodeCollector) Describe(ch chan<- *prometheus.Desc) {
