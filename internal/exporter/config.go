@@ -54,8 +54,13 @@ func Unpack(config interface{}) error {
 			logrus.Error("Failed to open config file: ", err)
 			return err
 		}
-		err = yaml.NewDecoder(file).Decode(config)
-		if err != nil {
+		defer func() {
+			if cerr := file.Close(); cerr != nil {
+				logrus.Warnf("Failed to close config file: %v", cerr)
+			}
+		}()
+
+		if err := yaml.NewDecoder(file).Decode(config); err != nil {
 			return err
 		}
 	}

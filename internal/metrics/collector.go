@@ -41,9 +41,8 @@ type Collector interface {
 }
 
 func init() {
-	cfg := LoadConfig("/etc/uos-exporter/time-exporter.yaml")
-
 	registerCollector("chrony", true, func() (Collector, error) {
+		cfg := getConfig()
 		return NewChronyCollector(&cfg.ChronyConfig), nil
 	})
 	registerCollector("time", true, func() (Collector, error) {
@@ -53,18 +52,19 @@ func init() {
 		return NewTimeXCollector(), nil
 	})
 	registerCollector("ntp", true, func() (Collector, error) {
+		cfg := getConfig()
 		return NewNTPCollector(&cfg.NTPConfig), nil
 	})
-
-	exporter.Register(func() prometheus.Collector {
-		nc, _ := NewNodeCollector()
-		return nc
-	}())
 }
 
 type NodeCollector struct {
 	Collectors map[string]Collector
 }
+
+var (
+	registerMu        sync.Mutex
+	collectorsPresent bool
+)
 
 func registerCollector(collector string, isDefaultEnabled bool, factory func() (Collector, error)) {
 	enabled := isDefaultEnabled
@@ -100,6 +100,23 @@ func NewNodeCollector(filters ...string) (*NodeCollector, error) {
 	return &NodeCollector{
 		Collectors: collectors,
 	}, nil
+}
+
+func RegisterCollectors() error {
+	registerMu.Lock()
+	defer registerMu.Unlock()
+
+	if collectorsPresent {
+		return nil
+	}
+
+	nc, err := NewNodeCollector()
+	if err != nil {
+		return err
+	}
+	exporter.Register(nc)
+	collectorsPresent = true
+	return nil
 }
 
 func (c *NodeCollector) Describe(ch chan<- *prometheus.Desc) {

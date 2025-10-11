@@ -7,9 +7,18 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/sirupsen/logrus"
 	"gopkg.in/yaml.v2"
+)
+
+const defaultConfigPath = "/etc/uos-exporter/time-exporter.yaml"
+
+var (
+	configMu         sync.RWMutex
+	activeConfig     *TimeConfig
+	activeConfigPath = defaultConfigPath
 )
 
 type TimeConfig struct {
@@ -63,4 +72,40 @@ func DefaultTimeConfig() *TimeConfig {
 			ChronyPort:    323,
 		},
 	}
+}
+
+func SetConfigPath(path string) {
+	configMu.Lock()
+	defer configMu.Unlock()
+
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		logrus.Debug("received empty metrics config path, fallback to default")
+		activeConfigPath = defaultConfigPath
+	} else {
+		activeConfigPath = trimmed
+	}
+	activeConfig = nil
+}
+
+func getConfig() *TimeConfig {
+	configMu.RLock()
+	cached := activeConfig
+	path := activeConfigPath
+	configMu.RUnlock()
+
+	if cached != nil {
+		return cached
+	}
+
+	loaded := LoadConfig(path)
+
+	configMu.Lock()
+	if activeConfig == nil {
+		activeConfig = loaded
+	}
+	result := activeConfig
+	configMu.Unlock()
+
+	return result
 }
