@@ -6,6 +6,7 @@ package metrics
 import (
 	"errors"
 	"fmt"
+	"runtime/debug"
 	"sync"
 	"time"
 	"time_exporter/internal/exporter"
@@ -154,6 +155,18 @@ func (c *NodeCollector) Collect(ch chan<- prometheus.Metric) {
 
 func execute(name string, collector Collector, ch chan<- prometheus.Metric) {
 	start := time.Now()
+	defer func() {
+		if r := recover(); r != nil {
+			duration := time.Since(start).Seconds()
+			ch <- prometheus.MustNewConstMetric(scrapeDuration, prometheus.GaugeValue, duration, name)
+			ch <- prometheus.MustNewConstMetric(scrapeSuccess, prometheus.GaugeValue, 0, name)
+			logrus.WithFields(logrus.Fields{
+				"collector": name,
+				"panic":     r,
+				"stack":     string(debug.Stack()),
+			}).Error("Collector panicked")
+		}
+	}()
 	err := collector.Update(ch)
 	duration := time.Since(start).Seconds()
 
