@@ -12,10 +12,9 @@ MODULES_DIR := modules
 
 # 编译选项
 GO := go
-GO_BUILD := $(GO) build
-GO_CLEAN := $(GO) clean
-GO_MOD := $(GO) mod
-GO_FLAGS := -ldflags="-s -w -X main.Version=$(VERSION)"
+GOFMT := gofmt
+GO_BUILD_FLAGS ?= -trimpath
+GO_LDFLAGS := -s -w -X main.Version=$(VERSION)
 
 # 安装路径（支持自定义，默认为 /usr/local/bin）
 PREFIX ?= /usr/local
@@ -30,14 +29,25 @@ all: build
 $(BIN_DIR):
 	mkdir -p $(BIN_DIR)
 
-before_build:
-	@echo "Installing Dependencies..."
-	$(GO_MOD) tidy
-
 # 构建主程序
-build: $(BIN_DIR) before_build
+build: $(BIN_DIR)
 	@echo "Building $(NAME)..."
-	$(GO_BUILD) $(GO_FLAGS) -o $(BIN_DIR)/$(NAME) $(SRC_DIR)
+	$(GO) build $(GO_BUILD_FLAGS) -ldflags "$(GO_LDFLAGS)" -o $(BIN_DIR)/$(NAME) $(SRC_DIR)
+
+# 代码格式化
+fmt:
+	@echo "Formatting Go sources..."
+	@$(GOFMT) -w $$(find . -name '*.go' -not -path './vendor/*')
+
+# 依赖管理（可选）
+deps:
+	@echo "Tidying go.mod/go.sum..."
+	$(GO) mod tidy
+
+# 运行测试
+test:
+	@echo "Running tests..."
+	$(GO) test ./...
 
 # 安装到指定路径
 install: build
@@ -49,7 +59,7 @@ install: build
 # 清理生成的文件
 clean:
 	@echo "Cleaning up..."
-	$(GO_CLEAN)
+	$(GO) clean
 	rm -rf $(BUILD_DIR)
 
 
@@ -59,8 +69,11 @@ help:
 	@echo "Available targets:"
 	@echo "  all       - Build the project (default)"
 	@echo "  build     - Compile the main program"
+	@echo "  fmt       - Format Go source files"
+	@echo "  deps      - Run go mod tidy"
+	@echo "  test      - Run go test ./..."
 	@echo "  install   - Install the binary to /usr/local/bin"
 	@echo "  clean     - Remove generated files"
 	@echo "  help      - Show this help message"
 
-.PHONY: all build install clean help
+.PHONY: all build fmt deps test install clean help
