@@ -8,7 +8,7 @@ After=network-online.target
 
 [Service]
 Restart=on-failure
-ExecStart=/usr/bin/time-exporter
+ExecStart=/usr/local/bin/time-exporter
 ExecReload=/bin/kill -HUP $MAINPID
 TimeoutStopSec=20s
 SendSIGKILL=no
