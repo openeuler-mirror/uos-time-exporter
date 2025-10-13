@@ -263,6 +263,10 @@ func (c *ChronyCollector) Update(ch chan<- prometheus.Metric) error {
 
 // 主收集逻辑
 func (c *ChronyCollector) collectChronyMetrics() (*ChronyMetrics, error) {
+	if !c.isChronyAvailable() {
+		return nil, ErrNoData
+	}
+
 	metrics := &ChronyMetrics{}
 
 	// 收集tracking数据
