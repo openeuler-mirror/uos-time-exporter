@@ -295,6 +295,7 @@ func (s *Server) Exit() {
 
 func (s *Server) parse() error {
 	kingpin.Parse()
+	config.ValidateAndNormalizeFlags()
 	return nil
 }
 
