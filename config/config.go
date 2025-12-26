@@ -4,11 +4,7 @@
 package config
 
 import (
-	"strings"
-	"time_exporter/pkg/utils"
-
 	"github.com/alecthomas/kingpin"
-	"github.com/sirupsen/logrus"
 )
 
 var (
@@ -28,27 +24,6 @@ func init() {
 	Insecure = kingpin.Flag("insecure",
 		"Ignore server certificate if using https, Default: false.").
 		Bool()
-}
-
-// ValidateAndNormalizeFlags must be called after kingpin.Parse().
-// It validates user-provided flags and normalizes them into safe defaults.
-func ValidateAndNormalizeFlags() {
-	if ScrapeUrl != nil {
-		trimmed := strings.TrimSpace(*ScrapeUrl)
-		if trimmed != "" {
-			if err := utils.ValidateURI(trimmed); err != nil {
-				logrus.Warnf("Invalid scrape uri: %s", err)
-				logrus.Warnf("Use default scrape uri: %s", DefaultSettings.ScrapeUri)
-				*ScrapeUrl = DefaultSettings.ScrapeUri
-			} else {
-				*ScrapeUrl = trimmed
-			}
-		}
-	}
-
-	if Insecure != nil && *Insecure {
-		logrus.Warn("Insecure mode enabled, this is not recommended for production use.")
-	}
 }
 
 type Settings struct {

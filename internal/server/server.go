@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"time_exporter/internal/metrics"
 	"time_exporter/pkg/logger"
 	"time_exporter/pkg/ratelimit"
+	"time_exporter/pkg/utils"
 
 	"github.com/alecthomas/kingpin"
 	"github.com/dustin/go-humanize"
@@ -64,11 +66,13 @@ func (s *Server) SetUp() error {
 			logrus.Errorf("SetUp error: %v", s.Error)
 		}
 	}()
+	// 1) Parse CLI once to get config path and override flags.
 	err := s.parse()
 	if err != nil {
 		logrus.Errorf("Parsing command line arguments failed: %v", err)
 		return err
 	}
+	// 2) Resolve effective configuration (defaults -> YAML -> CLI overrides).
 	err = s.loadConfig()
 	if err != nil {
 		logrus.Errorf("Loading config file failed: %v", err)
@@ -93,15 +97,6 @@ func (s *Server) SetUp() error {
 	if err != nil {
 		logrus.Errorf("SetUp error: %v", err)
 		return err
-	}
-	err = exporter.Unpack(&s.ExporterConfig)
-	if err != nil {
-		logrus.Error("Failed to unpack config: ", err)
-		logrus.Info("Use default config")
-	}
-	if config.ScrapeUrl != nil {
-		logrus.Info("Using command-line parameters to override configuration parameters")
-		s.ExporterConfig.ScrapeUri = *config.ScrapeUrl
 	}
 	return nil
 }
@@ -295,24 +290,84 @@ func (s *Server) Exit() {
 
 func (s *Server) parse() error {
 	kingpin.Parse()
-	config.ValidateAndNormalizeFlags()
 	return nil
 }
 
 func (s *Server) loadConfig() error {
-	content, err := os.ReadFile(*exporter.Configfile)
-	if err != nil {
-		logrus.Errorf("Failed to read config file: %v", err)
-		logrus.Info("Use default config")
-		return nil
+	// Defaults first.
+	s.CommonConfig = exporter.DefaultConfig
+	s.ExporterConfig = config.DefaultSettings
+
+	configPath := ""
+	if exporter.Configfile != nil {
+		configPath = strings.TrimSpace(*exporter.Configfile)
 	}
-	err = yaml.Unmarshal(content, &s.CommonConfig)
-	if err != nil {
-		logrus.Errorf("Failed to parse config file: %v", err)
-		logrus.Info("Use default config")
-		return nil
+
+	if configPath == "" {
+		logrus.Warn("empty config path, using default config")
+	} else {
+		content, err := os.ReadFile(configPath)
+		if err != nil {
+			logrus.Warnf("Failed to read config file: %v", err)
+			logrus.Info("Use default config")
+		} else {
+			// Unmarshal common/server fields; unknown YAML fields are ignored.
+			if err := yaml.Unmarshal(content, &s.CommonConfig); err != nil {
+				logrus.Warnf("Failed to parse common config file: %v", err)
+				logrus.Info("Use default common config")
+				s.CommonConfig = exporter.DefaultConfig
+			}
+			// Unmarshal exporter settings fields; unknown YAML fields are ignored.
+			if err := yaml.Unmarshal(content, &s.ExporterConfig); err != nil {
+				logrus.Warnf("Failed to parse exporter settings from config file: %v", err)
+				logrus.Info("Use default exporter settings")
+				s.ExporterConfig = config.DefaultSettings
+			}
+			logrus.Infof("Loaded config file from: %s", configPath)
+		}
 	}
-	logrus.Infof("Loaded config file from: %s", *exporter.Configfile)
-	logrus.Info("CommonConfig file loaded")
+
+	// CLI overrides (after Parse).
+	if config.ScrapeUrl != nil {
+		trimmed := strings.TrimSpace(*config.ScrapeUrl)
+		if trimmed != "" {
+			logrus.Info("Using command-line parameters to override configuration parameters")
+			s.ExporterConfig.ScrapeUri = trimmed
+		}
+	}
+	if config.Insecure != nil && *config.Insecure {
+		s.ExporterConfig.Insecure = true
+	}
+
+	// Normalize + validate resolved settings.
+	s.ExporterConfig.ScrapeUri = strings.TrimSpace(s.ExporterConfig.ScrapeUri)
+	if s.ExporterConfig.ScrapeUri == "" {
+		s.ExporterConfig.ScrapeUri = config.DefaultSettings.ScrapeUri
+	} else if err := utils.ValidateURI(s.ExporterConfig.ScrapeUri); err != nil {
+		logrus.Warnf("Invalid scrape uri: %s", err)
+		logrus.Warnf("Use default scrape uri: %s", config.DefaultSettings.ScrapeUri)
+		s.ExporterConfig.ScrapeUri = config.DefaultSettings.ScrapeUri
+	}
+
+	// Normalize + validate common/server config.
+	s.CommonConfig.Address = strings.TrimSpace(s.CommonConfig.Address)
+	if s.CommonConfig.Port <= 0 || s.CommonConfig.Port > 65535 {
+		logrus.Warnf("Invalid port %d, use default port %d", s.CommonConfig.Port, exporter.DefaultConfig.Port)
+		s.CommonConfig.Port = exporter.DefaultConfig.Port
+	}
+	s.CommonConfig.MetricsPath = strings.TrimSpace(s.CommonConfig.MetricsPath)
+	if s.CommonConfig.MetricsPath == "" {
+		s.CommonConfig.MetricsPath = exporter.DefaultConfig.MetricsPath
+	}
+	if !strings.HasPrefix(s.CommonConfig.MetricsPath, "/") {
+		logrus.Warnf("Invalid metricsPath %q, use default %q", s.CommonConfig.MetricsPath, exporter.DefaultConfig.MetricsPath)
+		s.CommonConfig.MetricsPath = exporter.DefaultConfig.MetricsPath
+	}
+	if s.ExporterConfig.Insecure {
+		logrus.Warn("Insecure mode enabled, this is not recommended for production use.")
+	}
+
+	logrus.Infof("Effective scrape uri: %s", s.ExporterConfig.ScrapeUri)
+	logrus.Infof("Effective insecure mode: %t", s.ExporterConfig.Insecure)
 	return nil
 }
